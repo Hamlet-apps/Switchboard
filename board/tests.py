@@ -353,7 +353,8 @@ class EngineTests(Base):
         self.assertEqual((first.runs.count(), second.runs.count()), (1, 2))
 
         page = self.client.get(reverse('builder', args=[failing.pk])).content.decode()
-        self.assertIn('Start “Tell the kitchen” only', page)
+        self.assertIn('>Tell the kitchen</option>', page)
+        self.assertNotIn('None yet', page)
         self.assertIn('Gives cards.</textarea>', page)
 
     def test_shift_sync_recipe(self):

@@ -62,11 +62,16 @@
     {% if workflow.hears_failures %}
     <div class="field">When this workflow fails<small>This workflow is started by other workflows failing, so its own failures aren't passed on. They still show in Runs.</small></div>
     {% else %}
-    <label class="field">When this workflow fails
+    <label class="field">When this workflow fails, start
       <select name="on_failure">
-        <option value="all"{% if on_failure == 'all' %} selected{% endif %}>Start every “A workflow failed” workflow</option>
-        {% for listener in failure_listeners %}<option value="{{ listener.pk }}"{% if on_failure == listener.pk|stringformat:'s' %} selected{% endif %}>Start “{{ listener.name }}” only{% if not listener.enabled %} (paused){% endif %}</option>{% endfor %}
-        <option value="none"{% if on_failure == 'none' %} selected{% endif %}>Don't start anything</option>
+        <optgroup label="Workflows with the “A workflow failed” trigger">
+          {% for listener in failure_listeners %}<option value="{{ listener.pk }}"{% if on_failure == listener.pk|stringformat:'s' %} selected{% endif %}>{{ listener.name }}{% if not listener.enabled %} (paused){% endif %}</option>
+          {% empty %}<option disabled>None yet</option>{% endfor %}
+        </optgroup>
+        <optgroup label="Or">
+          <option value="all"{% if on_failure == 'all' %} selected{% endif %}>All of them</option>
+          <option value="none"{% if on_failure == 'none' %} selected{% endif %}>None: don't start anything</option>
+        </optgroup>
       </select>
       <small>{% if failure_listeners %}A workflow whose trigger is “A workflow failed” gets the workflow's name, the step that failed and the error, so it can tell someone. A paused one isn't started.{% else %}No workflow listens for failures yet. Make one whose trigger is “A workflow failed” to tell someone when this one fails.{% endif %}</small>
     </label>

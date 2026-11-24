@@ -280,6 +280,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .b-head .mark { width: 30px; height: 30px; }
 .b-head .folder-name { font-size: 14px; color: var(--lilac-2); text-decoration: none; } .b-head .sep { color: #6f6288; font-size: 18px; }
 .b-name { font-family: var(--display); font-size: 16px; font-weight: 600; color: #fff; background: transparent; border: 1px solid transparent; border-radius: 8px; height: 36px; padding: 0 8px; min-width: 120px; width: 280px; max-width: 100%; }
+.b-info { width: 36px; height: 36px; margin-left: -8px; border: 0; border-radius: 8px; background: transparent; color: var(--lilac); display: flex; align-items: center; justify-content: center; }
+.b-info:hover { background: rgba(255,255,255,.1); color: #fff; }
+.sheet { width: min(520px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 20px; box-shadow: var(--shadow-lift); color: var(--ink); }
+.sheet::backdrop { background: rgba(27,16,48,.45); }
+.sheet form { display: flex; flex-direction: column; gap: 18px; padding: 24px; }
+.sheet h2 { font-family: var(--display); font-size: 20px; font-weight: 600; }
+.sheet-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .b-name:hover { border-color: rgba(255,255,255,.2); } .b-name:focus { outline: 0; border-color: var(--pink); background: rgba(255,255,255,.06); }
 .b-tabs { display: flex; gap: 2px; margin: 0 auto; padding: 4px; border-radius: 10px; background: rgba(255,255,255,.08); }
 .b-tabs a, .b-tabs span { height: 34px; padding: 0 16px; border-radius: 8px; color: var(--lilac); font-size: 13px; font-weight: 600; display: flex; align-items: center; text-decoration: none; }

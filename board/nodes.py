@@ -56,7 +56,7 @@ BUILTIN = {
     },
     'failure': {
         'trigger': True, 'icon': 'notification_important', 'kind': 'Basic trigger', 'title': 'A workflow failed',
-        'desc': 'Starts when any other workflow fails, so you can tell someone.',
+        'desc': 'Starts when another workflow fails, so you can tell someone. Each workflow\'s details say where its failures go.',
         'params': [],
         'out': [('workflow.name', 'Staff card by volunteer level'), ('workflow.id', 1), ('run.id', 142),
                 ('run.url', 'https://switchboard.example.org/runs/?run=142'),

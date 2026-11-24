@@ -151,6 +151,11 @@ class Workflow(models.Model):
     enabled = models.BooleanField(default=False)
     paused_at = models.DateTimeField(null=True, blank=True)
     steps = models.JSONField(default=list)
+    # When a run fails: tell no one (report_failures off), the one "A workflow failed" workflow
+    # chosen here, or, with none chosen, every one of them. See engine._announce_failure.
+    report_failures = models.BooleanField(default=True)
+    failures_to = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='failures_from')
     # The last output each step gave in a test, by uid: the sample data the editor shows.
     samples = models.JSONField(default=dict)
     hook_token = models.CharField(max_length=64, unique=True, default=new_token)
@@ -171,6 +176,11 @@ class Workflow(models.Model):
     @property
     def trigger(self):
         return self.steps[0] if self.steps else None
+
+    @property
+    def hears_failures(self):
+        """Started when another workflow fails (its trigger is "A workflow failed")."""
+        return bool(self.steps) and self.steps[0].get('node') == 'failure'
 
 
 class Event(models.Model):

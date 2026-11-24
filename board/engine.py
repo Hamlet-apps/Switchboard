@@ -333,10 +333,17 @@ def retry(run):
 
 
 def _announce_failure(run):
-    """Start every "A workflow failed" workflow, so people can be told."""
+    """Start the "A workflow failed" workflow the failed one chose in its details, else every
+    one of them, so people can be told. A switched-off one isn't started."""
     from . import worker
-    listeners = [w for w in Workflow.objects.filter(enabled=True).exclude(pk=run.workflow_id)
-                 if w.steps and w.steps[0].get('node') == 'failure']
+    source = run.workflow
+    if not source.report_failures:
+        return
+    if source.failures_to_id:
+        chosen = source.failures_to
+        listeners = [chosen] if (chosen.enabled and chosen.hears_failures and chosen.pk != source.pk) else []
+    else:
+        listeners = [w for w in Workflow.objects.filter(enabled=True).exclude(pk=source.pk) if w.hears_failures]
     if not listeners:
         return
     failed = nodes.find(run.steps, run.failed_uid)

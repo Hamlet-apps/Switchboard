@@ -322,6 +322,40 @@ class EngineTests(Base):
         self.assertEqual(Run.objects.count(), 2)
         self.assertEqual(self.world.to('https://chat.test/send')[0]['raw'], 'Staff card by volunteer level: 400 · Nope.')
 
+    def test_a_workflow_chooses_where_its_failures_go(self):
+        failing = self.recipe()
+        listener = lambda name: Workflow.objects.create(name=name, enabled=True, steps=[  # noqa: E731
+            {'uid': 't', 'node': 'failure', 'params': {}, 'next': {}}])
+        first, second = listener('Tell the office'), listener('Tell the kitchen')
+        self.world.on('POST', 'https://pv.test/switchboard/v1/actions/staff.find',
+                      (400, {'error': {'code': 'invalid_request', 'message': 'Nope.'}}))
+        save = lambda choice: self.client.post(  # noqa: E731
+            reverse('workflow_save', args=[failing.pk]),
+            json.dumps({'name': 'Cards', 'description': ' Gives cards. ', 'on_failure': choice}),
+            content_type='application/json')
+
+        steps = failing.steps
+        save(str(second.pk))
+        failing.refresh_from_db()
+        self.assertEqual((failing.name, failing.description, failing.failures_to), ('Cards', 'Gives cards.', second))
+        self.assertEqual(failing.steps, steps)                     # the steps were left alone
+        self.deliver(self.th, self.level_event())
+        self.assertEqual((first.runs.count(), second.runs.count()), (0, 1))
+
+        save('none')
+        self.deliver(self.th, self.level_event(event_id='evt_2'))
+        self.assertEqual((first.runs.count(), second.runs.count()), (0, 1))
+
+        save(str(failing.pk))                                       # not a listener: back to everyone
+        failing.refresh_from_db()
+        self.assertEqual((failing.report_failures, failing.failures_to), (True, None))
+        self.deliver(self.th, self.level_event(event_id='evt_3'))
+        self.assertEqual((first.runs.count(), second.runs.count()), (1, 2))
+
+        page = self.client.get(reverse('builder', args=[failing.pk])).content.decode()
+        self.assertIn('Start “Tell the kitchen” only', page)
+        self.assertIn('Gives cards.</textarea>', page)
+
     def test_shift_sync_recipe(self):
         workflow = self.recipe('shift-sync')
         self.world.on('POST', 'https://pv.test/switchboard/v1/actions/staff.ensure', (200, {'staff_id': '5', 'created': True}))

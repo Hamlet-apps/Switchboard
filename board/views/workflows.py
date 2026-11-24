@@ -129,6 +129,7 @@ def workflow_duplicate(request, pk):
     copy_ = Workflow.objects.create(
         name=f'{source.name} (copy)'[:120], description=source.description, folder=source.folder,
         steps=json.loads(text), paused_at=timezone.now(),
+        report_failures=source.report_failures, failures_to=source.failures_to,
     )
     messages.success(request, 'Copied. The copy is paused.')
     return redirect('builder', copy_.pk)

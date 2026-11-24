@@ -324,6 +324,29 @@
     });
   }
   saveBtn.addEventListener('click', function () { save(false); });
+
+  // The details dialog: name, description, where failures go. Saved on its own, so steps
+  // being changed on the canvas stay as they are until Save.
+  var details = $('details'), detailsForm = $('details-form');
+  function openDetails() {
+    detailsForm.elements.name.value = nameInput.value;
+    details.showModal();
+  }
+  $('wf-details').addEventListener('click', openDetails);
+  $('details-cancel').addEventListener('click', function () { details.close(); });
+  detailsForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var f = detailsForm.elements, body = { name: f.name.value, description: f.description.value };
+    if (f.on_failure) body.on_failure = f.on_failure.value;
+    post(data.urls.save, body).then(function (answer) {
+      if (answer.error) { toast(answer.error, true); return; }
+      wf.name = nameInput.value = f.name.value.trim() || 'Untitled workflow';
+      document.title = wf.name + ' · Switchboard';
+      details.close();
+      toast('Details saved');
+    });
+  });
+  if (/[?&]details=1/.test(window.location.search)) openDetails();
   switchBtn.addEventListener('click', function () {
     var want = !wf.enabled;
     post(data.urls.toggle, Object.assign({ on: want }, payload())).then(function (answer) {

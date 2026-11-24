@@ -97,6 +97,10 @@ One app, `board`.
   started. A webhook has two URLs: production (`/hooks/w/<token>`, starts runs while on) and
   test (`…/test`), which answers only while `Workflow.test_until` is ahead (each poll pushes it
   30 s on) and leaves the call in `Workflow.test_call` for the next poll.
+- **Failures**: a failed run (not a test, not itself started by a failure) starts the
+  "A workflow failed" workflows (`Workflow.hears_failures`) chosen in the failed workflow's
+  details dialog: `failures_to` if set, else all of them; none when `report_failures` is off.
+  Only switched-on ones start (`engine._announce_failure`).
 - **Runaway guard**: buildings' actions emit events, so a workflow can trigger itself. `engine._runaway` pauses a workflow that starts `RUNAWAY_LIMIT` (120) times within `RUNAWAY_WINDOW` (60 s) and leaves a failed run saying why.
 - **The worker** is one daemon thread per web process, started on the first request. Runs are
   claimed with a conditional update, so several processes can share the queue. Tests set

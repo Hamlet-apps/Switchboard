@@ -65,6 +65,7 @@
         <details class="menu wf-more">
           <summary aria-label="More actions for {{ card.workflow.name }}"><span class="ms" aria-hidden="true">more_horiz</span></summary>
           <div class="menu-pop">
+            <a href="{% url 'builder' card.workflow.pk %}?details=1"><span class="ms" aria-hidden="true">edit_note</span>Edit details</a>
             <form method="post" action="{% url 'workflow_duplicate' card.workflow.pk %}">{% csrf_token %}<button type="submit"><span class="ms" aria-hidden="true">content_copy</span>Duplicate</button></form>
             {% if folders %}<hr><span class="eyebrow label">Move to</span>
             <form method="post" action="{% url 'workflow_move' card.workflow.pk %}">{% csrf_token %}<input type="hidden" name="back" value="{{ request.get_full_path }}">

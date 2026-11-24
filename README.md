@@ -26,6 +26,9 @@ Free, open source and self-hosted, like the rest of the village.
   between two dates.
 - **When a step doesn't work**: it stops the workflow, or, if you choose, the run carries on
   from the step's **Error** output with the error message, so you can tell someone.
+- **When a workflow fails**: a workflow whose trigger is "A workflow failed" hears about it.
+  Each workflow's details (next to its name in the builder) say which one: every such
+  workflow, one you pick, or none. The details also hold its name and description.
 - **Fields, not code**: every step shows the data that flows into it from the steps wired
   before it. Drag a field into a setting. When you need more, type `{{` to write an
   expression, like `{{ price.toNumber() * 2 }}` or `{{ level >= 3 ? "Gold" : "Silver" }}`,

@@ -19,6 +19,7 @@
   </details>
   <span class="ms sep" aria-hidden="true">chevron_right</span>
   <input class="b-name" id="wf-name" value="{{ workflow.name }}" aria-label="Workflow name" maxlength="120">
+  <button type="button" class="b-info" id="wf-details" aria-label="Workflow details" title="Name, description, and where failures go"><span class="ms" aria-hidden="true">edit_note</span></button>
   <nav class="b-tabs" aria-label="Workflow views">
     <span class="on" aria-current="page">Editor</span>
     <a href="{% url 'runs' %}?workflow={{ workflow.pk }}">Runs{% if run_count %} · {{ run_count }}{% endif %}</a>
@@ -53,6 +54,29 @@
   <aside class="picker" id="picker" hidden aria-label="Choose a step"></aside>
   <div class="veil" id="veil" hidden></div>
 </div>
+<dialog class="sheet" id="details" aria-labelledby="details-title">
+  <form id="details-form" method="dialog">
+    <h2 id="details-title">Workflow details</h2>
+    <label class="field">Name<input type="text" name="name" value="{{ workflow.name }}" maxlength="120" required></label>
+    <label class="field">Description<textarea name="description" maxlength="300" rows="3" placeholder="What this workflow does, for whoever looks at it next">{{ workflow.description }}</textarea><small>Shown on its card on the Workflows page.</small></label>
+    {% if workflow.hears_failures %}
+    <div class="field">When this workflow fails<small>This workflow is started by other workflows failing, so its own failures aren't passed on. They still show in Runs.</small></div>
+    {% else %}
+    <label class="field">When this workflow fails
+      <select name="on_failure">
+        <option value="all"{% if on_failure == 'all' %} selected{% endif %}>Start every “A workflow failed” workflow</option>
+        {% for listener in failure_listeners %}<option value="{{ listener.pk }}"{% if on_failure == listener.pk|stringformat:'s' %} selected{% endif %}>Start “{{ listener.name }}” only{% if not listener.enabled %} (paused){% endif %}</option>{% endfor %}
+        <option value="none"{% if on_failure == 'none' %} selected{% endif %}>Don't start anything</option>
+      </select>
+      <small>{% if failure_listeners %}A workflow whose trigger is “A workflow failed” gets the workflow's name, the step that failed and the error, so it can tell someone. A paused one isn't started.{% else %}No workflow listens for failures yet. Make one whose trigger is “A workflow failed” to tell someone when this one fails.{% endif %}</small>
+    </label>
+    {% endif %}
+    <div class="sheet-actions">
+      <button type="button" class="btn" id="details-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Save details</button>
+    </div>
+  </form>
+</dialog>
 {{ data|json_script:"builder-data" }}
 <input type="hidden" id="csrf" value="{{ csrf_token }}">
 {% endblock %}

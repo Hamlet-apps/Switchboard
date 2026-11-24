@@ -136,12 +136,34 @@ def _connections():
     return {c.id: c for c in Connection.objects.all()}
 
 
+def _failure_listeners(workflow):
+    """The "A workflow failed" workflows this one can send its failures to."""
+    return [w for w in Workflow.objects.exclude(pk=workflow.pk).order_by('name') if w.hears_failures]
+
+
+def _failure_choice(workflow):
+    if not workflow.report_failures:
+        return 'none'
+    return str(workflow.failures_to_id) if workflow.failures_to_id else 'all'
+
+
+def _set_failures(workflow, choice):
+    """'all' (every "A workflow failed" workflow), 'none', or one of them by id."""
+    if choice == 'none':
+        workflow.report_failures, workflow.failures_to = False, None
+        return
+    target = next((w for w in _failure_listeners(workflow) if str(w.pk) == choice), None)
+    workflow.report_failures, workflow.failures_to = True, target
+
+
 def _apply(workflow, body, connections):
     """Save what the builder sent. Returns the problems that keep it from running."""
     if 'name' in body:
         workflow.name = str(body['name']).strip()[:120] or 'Untitled workflow'
     if 'description' in body:
         workflow.description = str(body['description']).strip()[:300]
+    if 'on_failure' in body:
+        _set_failures(workflow, str(body['on_failure']))
     if 'steps' in body:
         workflow.steps = clean_steps(body['steps'])
         workflow.samples = {uid: sample for uid, sample in workflow.samples.items()
@@ -189,6 +211,7 @@ def builder(request, pk):
     }
     return render(request, 'board/builder.html', {
         'workflow': workflow, 'data': data, 'folders': Folder.objects.all(),
+        'failure_listeners': _failure_listeners(workflow), 'on_failure': _failure_choice(workflow),
         'run_count': workflow.runs.filter(is_test=False).count(),
         'missed': engine.missed_events(workflow).count(),
         'back': f"{reverse('workflows')}?folder={workflow.folder_id}" if workflow.folder_id else reverse('workflows'),

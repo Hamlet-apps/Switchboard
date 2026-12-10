@@ -1,0 +1,22 @@
+# Keeps a "Release PR" open on main. Merging it bumps the version, updates CHANGELOG.md and tags the release (v0.3.0).
+# The version comes from commit messages (feat: = minor, fix: = patch; while the version is 0.x a breaking change is a minor too); see
+# "Commits and releases" in CLAUDE.md.
+# Repo setting needed once: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

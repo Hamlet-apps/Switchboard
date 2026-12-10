@@ -125,3 +125,20 @@ One app, `board`.
   messages from buildings are shown as they come.
 - Add a test with every change; fake buildings with `FakeWorld` in `board/tests.py`.
 - Matching people between buildings is by email for now.
+
+## Commits and releases
+
+Releases are made by Release Please (`.github/workflows/release-please.yml`) from commit messages, so every commit on
+`main` must start with a [Conventional Commits](https://www.conventionalcommits.org/) type, scoped to the area:
+
+- `feat(builder): copy and paste steps` - something new an admin can see or use (0.2.0 → 0.3.0)
+- `fix(engine): a retry no longer repeats a finished loop item` - a bug fix (0.2.0 → 0.2.1)
+- `feat(protocol)!: …` plus a `BREAKING CHANGE: <what the person upgrading has to do>` line in the body - an upgrade
+  that needs manual work: a change to `docs/PROTOCOL.md` the buildings must follow, stored workflows that
+  `nodes.upgrade` can't convert, a renamed or removed env setting, a removed feature. While the version is 0.x this
+  is still a minor (0.3.0), so it never reaches 1.0.0 by accident; 1.0.0 is made on purpose with a `Release-As: 1.0.0`
+  line in a commit body.
+- `chore:`, `docs:`, `refactor:`, `style:`, `test:`, `ci:`, `build:`, `perf:` - no release on their own
+
+The description after the colon is what goes into the CHANGELOG, so write it for the people running Switchboard.
+Never edit `version.txt`, `CHANGELOG.md` or `.release-please-manifest.json` by hand.

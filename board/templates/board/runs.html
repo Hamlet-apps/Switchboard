@@ -67,7 +67,7 @@
     <ol class="run-steps">
       {% for step in selected.steps %}
       <li class="is-{{ step.status }}"{% if step.depth %} style="margin-left: {% widthratio step.depth 1 16 %}px"{% endif %}>
-        <span class="ms fill is-{{ step.status }}" aria-hidden="true">{% if step.status == 'ok' %}check_circle{% elif step.status == 'failed' %}error{% elif step.status == 'stopped' %}do_not_disturb_on{% else %}radio_button_unchecked{% endif %}</span>
+        <span class="ms fill is-{{ step.status }}" aria-hidden="true">{% if step.status == 'ok' %}check_circle{% elif step.status == 'failed' %}error{% elif step.status == 'stopped' %}do_not_disturb_on{% elif step.parked %}hourglass_top{% else %}radio_button_unchecked{% endif %}</span>
         <div class="body">
           <b>{{ step.title }}{% if step.item %} <span class="item-no">item {{ step.item }}</span>{% endif %}</b>
           {% if step.note %}<small>{{ step.note }}</small>{% endif %}

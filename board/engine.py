@@ -11,14 +11,16 @@ Idempotency-Key made from the run and the step, so nothing is ever done twice.
 import datetime
 import hashlib
 import logging
+import secrets as tokens
 import time
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from . import buildings, expressions, nodes, schema, templating, transform
-from .buildings import BuildingError
+from .buildings import BuildingError, Waiting
 from .models import Connection, Event, Run, RunStep, Secret, Settings, Workflow
 
 log = logging.getLogger(__name__)
@@ -26,6 +28,15 @@ log = logging.getLogger(__name__)
 
 class Stop(Exception):
     """A check didn't pass: the run ends here, on purpose."""
+
+
+# What steps can read is a dict of each earlier step's output by uid. Under this key (not a
+# uid: uids have no "$") it also carries the trigger, for settings filled from it.
+TRIGGER = '$trigger'
+
+
+def trigger_view(step, output):
+    return {'node': step.get('node'), 'connection': step.get('connection'), 'data': output}
 
 
 def _connections():
@@ -72,6 +83,11 @@ def _settings_of(step, definition, ctx, secrets):
         if not nodes.visible(param, plain):
             continue
         value = templating.resolve(stored.get(param['key'], ''), ctx, secrets)
+        if templating.is_empty(value) and param.get('from_trigger'):
+            # Left empty: the field of the same building's trigger (PROTOCOL.md, "Settings filled from the trigger").
+            trigger = ctx.get(TRIGGER) or {}
+            if trigger.get('node') == 'event' and trigger.get('connection') == step.get('connection'):
+                value = templating.dig(trigger.get('data') or {}, param['from_trigger'])
         try:
             value = templating.coerce(value, param.get('value_type') or param['type'])
         except ValueError as error:
@@ -94,15 +110,31 @@ def _headers(text):
     return headers
 
 
-def perform(step, definition, ctx, connections, secrets, dedupe):
-    """Do one non-trigger step. Returns (output, what was sent, a short note)."""
+def perform(step, definition, ctx, connections, secrets, dedupe, resume_url=''):
+    """Do one non-trigger step. Returns (output, what was sent, a short note).
+
+    `resume_url` is given to a building's action that waits for a person; when the building
+    then answers that it is waiting, this raises `Waiting` with `sent` set on it."""
     try:
-        return _perform(step, definition, ctx, connections, secrets, dedupe)
+        return _perform(step, definition, ctx, connections, secrets, dedupe, resume_url)
     except expressions.ExpressionError as error:
         raise BuildingError(str(error))
 
 
-def _perform(step, definition, ctx, connections, secrets, dedupe):
+def _choices(step, definition, ctx, secrets):
+    """The admin's choices as the building gets them: [{"value", "label"}], labels filled in."""
+    out = []
+    for choice in step.get('choices') or []:
+        label = templating.text(templating.resolve(choice.get('label', ''), ctx, secrets)).strip()
+        if not label:
+            raise BuildingError(f'A {definition["branches"]["item"].lower()} has no text. Check where it gets it from.')
+        out.append({'value': choice['id'], 'label': label[:60]})
+    if not out:
+        raise BuildingError(f'This step needs at least one {definition["branches"]["item"].lower()}.')
+    return out
+
+
+def _perform(step, definition, ctx, connections, secrets, dedupe, resume_url=''):
     if definition.get('missing'):
         raise BuildingError(definition['desc'])
     values = _settings_of(step, definition, ctx, secrets)
@@ -150,22 +182,37 @@ def _perform(step, definition, ctx, connections, secrets, dedupe):
         connection = connections[step['connection']]
         action = connection.action(step['key'])
         schema.check_params(definition, values)
+        branches = definition.get('branches')
+        if branches and branches['param']:
+            values[branches['param']] = _choices(step, definition, ctx, secrets)
         key = '' if definition.get('lookup') else idempotency_key(dedupe, step['uid'])
-        output = buildings.call_action(connection, action, values, key)
+        try:
+            output = buildings.call_action(connection, action, values, key,
+                                           resume_url if definition.get('waits') else '')
+        except Waiting as waiting:
+            waiting.sent = values
+            raise
         schema.remember(connection, [f'"{definition["title"]}" answered differently from its manifest: {wrong}'
                                      for wrong in schema.mismatches(definition['out'], output)])
+        if branches and resume_url:
+            # In a run, the answer has to say which output to leave by. (A test of the step
+            # alone has nobody to wait for, so there it may have none.)
+            if output.get('branch') not in nodes.ports(step):
+                raise BuildingError(f'{connection.name} didn\'t say which way to go on from here.')
+        if branches and output.get('branch') in nodes.ports(step):
+            return output, values, nodes.port_label(step, output['branch'])
         return output, values, connection.name
     raise BuildingError("This step can't run here.")
 
 
-def perform_with_retries(step, definition, ctx, connections, secrets, dedupe, waits=None):
+def perform_with_retries(step, definition, ctx, connections, secrets, dedupe, waits=None, resume_url=''):
     """`perform`, trying again on errors worth retrying. Returns (output, sent, note, tries)."""
     waits = settings.STEP_RETRY_WAITS if waits is None else waits
     tries = 0
     while True:
         tries += 1
         try:
-            return (*perform(step, definition, ctx, connections, secrets, dedupe), tries)
+            return (*perform(step, definition, ctx, connections, secrets, dedupe, resume_url), tries)
         except BuildingError as error:
             if error.retry and tries <= len(waits):
                 time.sleep(waits[tries - 1])
@@ -200,8 +247,14 @@ def start_run(workflow, trigger_output, label, event=None, is_test=False, from_f
 class _Halt(Exception):
     """Ends a run from anywhere in the step tree."""
 
-    def __init__(self, status, error='', uid=''):
-        self.status, self.error, self.uid = status, error, uid
+    def __init__(self, status, error='', uid='', wait_until=None):
+        self.status, self.error, self.uid, self.wait_until = status, error, uid, wait_until
+
+
+def resume_url(connection, token):
+    """Where a building answers a step that waits for a person (PROTOCOL.md, "Actions that wait")."""
+    hook = connection.webhook_url or f"{Settings.load().public_url.rstrip('/')}/hooks/building/{connection.hook_token}"
+    return f'{hook}/resume/{token}'
 
 
 def execute(run):
@@ -215,6 +268,10 @@ def execute(run):
     from "When done". Each pass is an *iteration* ('3', or '3.2' for a loop inside a loop):
     results, stored outputs (`uid@3` in `Run.context`) and idempotency keys are kept per
     iteration, so a retry picks up at the item that failed.
+
+    A building's action may wait for a person (a button to be pressed). The run is then parked
+    as waiting with the step's result so far; `resume` gives the step its answer and queues
+    the run again, and this picks up after it like after any finished step.
     """
     if not Run.objects.filter(pk=run.pk, status=Run.QUEUED).update(status=Run.RUNNING, started_at=timezone.now()):
         return None
@@ -262,8 +319,18 @@ def execute(run):
                 took = lambda: int((time.monotonic() - began) * 1000)  # noqa: E731
                 dedupe = f'{run.dedupe}:{iteration}' if iteration else run.dedupe
                 went_wrong = ''
+                token, answer_at = tokens.token_urlsafe(24), ''
+                if step.get('node') == 'action' and step.get('connection') in connections:
+                    answer_at = resume_url(connections[step['connection']], token)
                 try:
-                    output, sent, note, tries = perform_with_retries(step, definition, view, connections, secrets, dedupe)
+                    output, sent, note, tries = perform_with_retries(step, definition, view, connections, secrets, dedupe,
+                                                                     resume_url=answer_at)
+                except Waiting as waiting:
+                    record(step, iteration, definition, status=RunStep.WAITING, output=waiting.output,
+                           sent=_redact(getattr(waiting, 'sent', None), secrets), duration_ms=took(),
+                           note='Waiting for an answer', resume_token=token)
+                    until = timezone.now() + datetime.timedelta(seconds=definition.get('waits') or nodes.WAIT_DEFAULT)
+                    raise _Halt(Run.WAITING, uid=uid, wait_until=until)
                 except Stop as stop:
                     if iteration:   # inside a loop a Filter only passes over this item
                         record(step, iteration, definition, status=RunStep.STOPPED, duration_ms=took(),
@@ -298,20 +365,104 @@ def execute(run):
                 view[uid] = {'item': items[-1] if items else None, 'index': len(items), 'count': len(items)}
             step = by_uid.get(wires.get(nodes.port_taken(step, output)))
 
-    status, error, failed_uid = Run.SUCCEEDED, '', ''
+    status, error, failed_uid, wait_until = Run.SUCCEEDED, '', '', None
     try:
-        follow(steps[0] if steps else None, '', {})
+        follow(steps[0] if steps else None, '',
+               {TRIGGER: trigger_view(steps[0], ctx.get(steps[0]['uid']))} if steps else {})
     except _Halt as halt:
-        status, error, failed_uid = halt.status, halt.error, halt.uid
+        status, error, failed_uid, wait_until = halt.status, halt.error, halt.uid, halt.wait_until
+    if status == Run.WAITING:
+        failed_uid = ''
 
     run.status, run.error, run.failed_uid = status, _redact(error, secrets)[:500], failed_uid
     run.context = ctx
-    run.finished_at = timezone.now()
+    run.wait_until = wait_until
+    run.finished_at = None if status == Run.WAITING else timezone.now()
     run.duration_ms += int((time.monotonic() - started) * 1000)
-    run.save(update_fields=['status', 'error', 'failed_uid', 'context', 'finished_at', 'duration_ms'])
+    run.save(update_fields=['status', 'error', 'failed_uid', 'context', 'finished_at', 'duration_ms', 'wait_until'])
     if status == Run.FAILED and not run.is_test and not run.from_failure:
         _announce_failure(run)
     return run
+
+
+# --- steps that wait for a person --------------------------------------------------------------
+
+def resume(connection, token, body):
+    """A building answering a step that was waiting (PROTOCOL.md, "Actions that wait").
+
+    Returns 'ok', 'gone' (nothing is waiting at this address any more) or 'busy' (the run
+    hasn't finished parking yet: the building tries again in a moment).
+    """
+    result = (RunStep.objects.select_related('run').filter(resume_token=token, status=RunStep.WAITING).first()
+              if token else None)
+    if result is None:
+        return 'gone'
+    run = result.run
+    step = nodes.find(run.steps, result.uid)
+    if step is None or step.get('connection') != connection.id:
+        return 'gone'
+    if run.status == Run.RUNNING:
+        return 'busy'
+    if run.status != Run.WAITING:
+        return 'gone'
+    given = body.get('output') if isinstance(body.get('output'), dict) else {}
+    definition = nodes.describe(step, {connection.id: connection})
+    schema.remember(connection, [f'"{definition["title"]}" answered differently from its manifest: {wrong}'
+                                 for wrong in schema.mismatches(definition.get('out'), given)])
+    return 'ok' if _carry_on(run, result, step, {**(result.output or {}), **given}, body.get('branch')) else 'gone'
+
+
+def _carry_on(run, result, step, output, branch):
+    """Give a waiting step its answer and queue the run again. False when someone else got there first."""
+    from . import worker
+    if nodes.branching(step):
+        if branch not in nodes.ports(step) or branch == 'error':
+            return _end_wait(run, result, Run.FAILED, "The answer named a choice this step doesn't have.")
+        output = {**output, 'branch': branch}
+    note = nodes.port_label(step, branch) if nodes.branching(step) else 'Answered'
+    if not RunStep.objects.filter(pk=result.pk, status=RunStep.WAITING).update(
+            status=RunStep.OK, output=output, note=note[:300], resume_token=''):
+        return False
+    key = f'{result.uid}@{result.iteration}' if result.iteration else result.uid
+    Run.objects.filter(pk=run.pk, status=Run.WAITING).update(
+        status=Run.QUEUED, wait_until=None, context={**run.context, key: output})
+    run.refresh_from_db()
+    worker.submit(run)
+    return True
+
+
+def _end_wait(run, result, status, why):
+    """A wait that ends the run: nobody answered (stopped), or the answer made no sense (failed)."""
+    failed = status == Run.FAILED
+    if not RunStep.objects.filter(pk=result.pk, status=RunStep.WAITING).update(
+            status=RunStep.FAILED if failed else RunStep.STOPPED, resume_token='',
+            error=why if failed else '', note='' if failed else why):
+        return False
+    Run.objects.filter(pk=run.pk, status=Run.WAITING).update(
+        status=status, wait_until=None, finished_at=timezone.now(),
+        error=why if failed else '', failed_uid=result.uid if failed else '')
+    run.refresh_from_db()
+    if failed and not run.is_test and not run.from_failure:
+        _announce_failure(run)
+    return True
+
+
+def expire_waits(now=None):
+    """Stop waiting where the answer never came: out of the step's "timeout" output when it has
+    one, else the run ends there, logged as stopped. Returns how many waits ended."""
+    now = now or timezone.now()
+    ended = 0
+    for run in Run.objects.filter(status=Run.WAITING, wait_until__lt=now):
+        result = run.step_results.filter(status=RunStep.WAITING).first()
+        step = nodes.find(run.steps, result.uid) if result else None
+        if step is None:
+            Run.objects.filter(pk=run.pk, status=Run.WAITING).update(status=Run.STOPPED, wait_until=None, finished_at=now)
+        elif 'timeout' in nodes.ports(step):
+            _carry_on(run, result, step, {**(result.output or {}), 'timed_out': True}, 'timeout')
+        else:
+            _end_wait(run, result, Run.STOPPED, 'Nobody answered in time, so the workflow stopped here')
+        ended += 1
+    return ended
 
 
 def loop_sample(output):
@@ -393,6 +544,8 @@ def receive_event(connection, envelope):
                                      for wrong in schema.mismatches(trigger.get('fields'), data)])
     runs = []
     for workflow in listeners(connection, type_):
+        if not meant_for(envelope, workflow):
+            continue        # the building chose another workflow for this one
         if _runaway(workflow, event):
             continue
         run = start_run(workflow, data, event.summary, event=event)
@@ -421,6 +574,23 @@ def _runaway(workflow, event):
     return True
 
 
+def meant_for(envelope, workflow):
+    """Whether an event may start this workflow: the building can name the one workflow an
+    event is for (PROTOCOL.md, "Events for one workflow")."""
+    target = (envelope or {}).get('workflow')
+    return target in (None, '') or str(target) == str(workflow.pk)
+
+
+def trigger_events(workflow, step):
+    """The stored events that this workflow's trigger would have started for, newest first."""
+    events = Event.objects.filter(connection_id=step.get('connection'), type=step.get('key'))
+    if workflow is None or not workflow.pk:
+        return events
+    # An event for one workflow carries its id; the rest are for every listener.
+    return events.filter(Q(payload__workflow__isnull=True) | Q(payload__workflow=str(workflow.pk))
+                         | Q(payload__workflow=workflow.pk) | Q(payload__workflow=''))
+
+
 def listeners(connection, type_, enabled=True):
     return [w for w in Workflow.objects.filter(enabled=enabled) if listens(w, connection.id, type_)]
 
@@ -436,8 +606,7 @@ def missed_events(workflow):
     trigger = workflow.trigger
     if workflow.enabled or not trigger or trigger.get('node') != 'event' or not workflow.paused_at:
         return Event.objects.none()
-    return (Event.objects.filter(connection_id=trigger.get('connection'), type=trigger.get('key'),
-                                 received_at__gte=workflow.paused_at)
+    return (trigger_events(workflow, trigger).filter(received_at__gte=workflow.paused_at)
             .exclude(runs__workflow=workflow).order_by('received_at'))
 
 
@@ -457,7 +626,7 @@ def trigger_sample(workflow, step, definition):
     """Data to test with: the newest real thing this trigger saw, else the examples."""
     node = step.get('node')
     if node == 'event':
-        event = Event.objects.filter(connection_id=step.get('connection'), type=step.get('key')).first()
+        event = trigger_events(workflow, step).first()
         if event and isinstance(event.payload.get('data'), dict):
             return event.payload['data'], True
     if node == 'webhook':

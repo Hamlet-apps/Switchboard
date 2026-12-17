@@ -18,7 +18,7 @@ from . import crypto
 USER_AGENT = 'Switchboard/1.0'
 
 # Buildings whose logo ships with Switchboard, for when the manifest doesn't bring one.
-BUNDLED = ('town-hall', 'pavilion')
+BUNDLED = ('town-hall', 'pavilion', 'post-office')
 ICON_TYPES = ('image/svg+xml', 'image/png', 'image/webp', 'image/jpeg')
 ICON_LIMIT = 200_000
 
@@ -204,13 +204,26 @@ def _auth(connection):
     return {'Authorization': f'Bearer {connection.api_key}', 'Accept': 'application/json'}
 
 
-def call_action(connection, action, params, idempotency_key=''):
-    """Run one of the manifest's actions. Returns the building's JSON object."""
+class Waiting(Exception):
+    """The building did its first part and answered 202: it will call the resume address when
+    the person has answered. `output` is what it gave so far."""
+
+    def __init__(self, output):
+        super().__init__('waiting')
+        self.output = output
+
+
+def call_action(connection, action, params, idempotency_key='', resume_url=''):
+    """Run one of the manifest's actions. Returns the building's JSON object.
+
+    With `resume_url` (an action that waits for a person), a 202 raises `Waiting`."""
     if connection.status != connection.CONNECTED:
         raise BuildingError(f'{connection.name} is not connected. Reconnect it on the Buildings page.')
     headers = {**_auth(connection), 'Content-Type': 'application/json'}
     if idempotency_key:
         headers['Idempotency-Key'] = idempotency_key
+    if resume_url:
+        headers['X-Switchboard-Resume'] = resume_url
     path = action.get('path') or f"/actions/{action['name']}"
     status, raw = _http(action.get('method') or 'POST', connection.api_base + path, headers, json.dumps(params).encode())
     data = _json(raw)
@@ -220,6 +233,8 @@ def call_action(connection, action, params, idempotency_key=''):
         connection.save(update_fields=['status', 'last_error'])
         raise BuildingError(f'{connection.name} no longer accepts our key. Reconnect it on the Buildings page.', status=401)
     if 200 <= status < 300 and isinstance(data, dict):
+        if status == 202 and resume_url:
+            raise Waiting(data)
         return data
     message = _error_text(data) or (f"{connection.name} didn't answer properly." if status < 300 else f"{connection.name} answered {status}.")
     code = data['error'].get('code', '') if isinstance(data, dict) and isinstance(data.get('error'), dict) else ''

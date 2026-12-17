@@ -101,6 +101,10 @@ def _params(items, where, errors, notes):
             notes.append(f'{where}: the choices for "{key}" should be a list of {{"value", "label"}}')
         if 'options' in param and not (isinstance(param['options'], str) and OPTIONS_NAME.match(param['options'])):
             notes.append(f'{where}: "options" on "{key}" should name a list, like "roles"')
+        if param.get('long') and param['type'] != 'string':
+            notes.append(f'{where}: "long" on "{key}" only means something for text')
+        if 'from_trigger' in param and not (isinstance(param['from_trigger'], str) and KEY.match(param['from_trigger'])):
+            notes.append(f'{where}: "from_trigger" on "{key}" should name a field, like "conversation"')
         if 'default' in param and param['default'] is not None and type_error(param['default'], param['type']):
             notes.append(f'{where}: the default for "{key}" {type_error(param["default"], param["type"])}')
 
@@ -139,7 +143,40 @@ def manifest_problems(manifest):
             notes.append(f'{where} has no title')
         _params(action.get('params') or [], where, errors, notes)
         _fields(action.get('output') or [], where, errors, notes)
+        _branches(action, where, errors, notes)
     return errors, notes
+
+
+def _branches(action, where, errors, notes):
+    """An action's `branches` and `waits` (PROTOCOL.md, "Actions that branch", "Actions that wait")."""
+    from .nodes import PORT_KEY, RESERVED_PORTS, WAIT_MAX
+    spec = action.get('branches')
+    if spec is not None:
+        also = spec.get('also') if isinstance(spec, dict) else None
+        param = spec.get('param') if isinstance(spec, dict) else None
+        if not isinstance(spec, dict) or (not param and not also):
+            errors.append(f'{where}: "branches" should name a "param" for the choices, list "also" outputs, or both')
+            return
+        if param is not None and not (isinstance(param, str) and KEY.match(param)):
+            errors.append(f'{where}: "branches.param" should be the key the choices are sent as')
+        elif param and any(isinstance(p, dict) and p.get('key') == param for p in action.get('params') or []):
+            errors.append(f'{where}: "{param}" is its list of choices, so it can\'t also be one of its params')
+        keys = set()
+        for extra in also if isinstance(also, list) else [None] if also else []:
+            key = extra.get('key') if isinstance(extra, dict) else None
+            if not isinstance(key, str) or not PORT_KEY.match(key) or key in RESERVED_PORTS or key in keys:
+                errors.append(f'{where}: every "also" output needs its own key in lowercase letters, like "timeout"')
+                continue
+            keys.add(key)
+            if not extra.get('label'):
+                notes.append(f'{where}: the output "{key}" has no label')
+    waits = action.get('waits')
+    if waits is not None and waits is not False:
+        if action.get('kind') == 'lookup':
+            notes.append(f'{where}: a lookup that waits is not safe to repeat, so it should be an action')
+        seconds = waits.get('seconds') if isinstance(waits, dict) else None
+        if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 < seconds <= WAIT_MAX):
+            notes.append(f'{where}: "waits.seconds" should be a number of seconds, at most 7 days')
 
 
 def limit_error(param, value):
@@ -163,7 +200,8 @@ def check_params(definition, values):
         if param['key'] not in values:
             continue
         value = values[param['key']]
-        wrong = type_error(value, param.get('value_type') or param['type']) if param['type'] in TYPES else ''
+        kind = param.get('value_type') or param['type']
+        wrong = type_error(value, kind) if kind in TYPES else ''
         wrong = wrong or limit_error(param, value)
         if wrong:
             raise BuildingError(f'{param["label"]} {wrong}.')

@@ -92,7 +92,22 @@
     if (step.node === 'loop') return ['each', 'done'];
     if (step.node === 'switch') return (step.cases || []).map(function (c) { return c.id; }).concat(['default']);
     if (step.node === 'fail') return [];
+    if (branching(step)) {
+      var own = (step.choices || []).concat(step.also || []).map(function (c) { return c.id; });
+      return errorOutput(step) ? own.concat(['error']) : own;
+    }
     return errorOutput(step) ? ['main', 'error'] : ['main'];
+  }
+  // A building's action with several outputs: the choices the admin wrote (step.choices, its
+  // buttons) and the ones its manifest always has (step.also, like "No answer").
+  function branching(step) { return step.node === 'action' && !!((step.choices || []).length || (step.also || []).length); }
+  function newChoice() { return { id: 'c' + Math.random().toString(16).slice(2, 8), label: '' }; }
+  // The manifest says which outputs a branching action always has; keep the step's copy current.
+  function syncBranches(step) {
+    var branches = defOf(step).branches;
+    if (!branches) return;
+    step.also = branches.also || [];
+    if (branches.param && !(step.choices || []).length) step.choices = [newChoice()];
   }
   // Whether a step goes out of an Error output when it doesn't work, instead of failing the run.
   function errorOutput(step) { return step.on_error === 'branch' && !!defOf(step).can_fail_on; }
@@ -100,12 +115,18 @@
   function portTaken(step, output) {
     if (step.node === 'loop') return 'done';
     if (step.node === 'if' || step.node === 'switch') return output && output.branch;
-    return errorOutput(step) && output && output.branch === 'error' ? 'error' : 'main';
+    if (errorOutput(step) && output && output.branch === 'error') return 'error';
+    if (branching(step)) return output && output.branch;
+    return 'main';
   }
   function portLabel(step, port) {
     if (port === 'error' && errorOutput(step)) return 'Error';
     if (step.node === 'if') return port === 'true' ? 'True' : 'False';
     if (step.node === 'loop') return port === 'each' ? 'Each item' : 'When done';
+    if (branching(step)) {
+      var own = (step.choices || []).concat(step.also || []).filter(function (x) { return x.id === port; })[0];
+      return own ? (String(own.label || '').replace(EXPR, '…').trim() || 'No name yet') : '';
+    }
     if (step.node !== 'switch') return '';
     if (port === 'default') return 'Otherwise';
     var c = (step.cases || []).filter(function (x) { return x.id === port; })[0];
@@ -378,7 +399,8 @@
         }, 180 * i);
       });
       renderHead();
-      var words = { succeeded: 'Test run worked. It’s in Runs.', stopped: 'Test run stopped at a check. It’s in Runs.', failed: 'Test run failed: ' + answer.error };
+      var words = { succeeded: 'Test run worked. It’s in Runs.', stopped: 'Test run stopped at a check. It’s in Runs.', failed: 'Test run failed: ' + answer.error,
+        waiting: 'Test run is waiting for an answer. It carries on by itself when the answer comes; see it in Runs.' };
       toast(words[answer.status] || 'Test finished.', answer.status === 'failed');
     });
   });
@@ -446,7 +468,8 @@
       var state = null;
       if (result && result.status) {
         var look = { running: ['progress_activity', 'spin is-running'], listening: ['sensors', 'is-running'], ok: ['check_circle', 'fill is-ok'],
-          failed: ['error', 'fill is-failed'], stopped: ['do_not_disturb_on', 'fill is-stopped'] }[result.status];
+          failed: ['error', 'fill is-failed'], stopped: ['do_not_disturb_on', 'fill is-stopped'],
+          waiting: ['hourglass_top', 'fill is-waiting'] }[result.status];
         if (look) state = h('span', { class: 'ms node-state ' + look[1], role: 'img', 'aria-label': result.status, text: look[0] });
       }
       node.appendChild(h('div', { class: 'node-main' }, tile(def.tile),
@@ -534,6 +557,7 @@
     if (step.node === 'switch') return 'Sends the run out of the first case that matches.';
     if (step.node === 'loop') return 'Runs "Each item" once for every item in the list, then carries on from "When done".';
     if (step.node === 'condition') return 'Stops the workflow here unless the condition is true.';
+    if (branching(step) && (step.choices || []).length) return (def.waits ? 'Waits, then sends' : 'Sends') + ' the run out of the one that was chosen.';
     var p = step.params || {}, chosen = function (key) {
       var param = def.params.filter(function (x) { return x.key === key; })[0];
       var value = param ? paramValue(step, param) : '';
@@ -669,6 +693,7 @@
     var step = { uid: uid(), node: def.node, connection: def.connection, key: def.key || '', params: params, next: {}, x: 0, y: 0 };
     if (def.node === 'switch') step.cases = [newCase()];
     if (def.node === 'set') step.fields = [{ name: '', value: '' }];
+    if (def.branches) { if (def.branches.param) step.choices = [newChoice()]; step.also = def.branches.also || []; }
     var at = picker.at, from = stepByUid(at.from), onto = stepByUid(at.to);
     if (picker.mode === 'trigger') {
       var old = wf.steps[0];
@@ -1008,6 +1033,12 @@
     }
     shown.forEach(function (p) { params.appendChild(paramControl(step, def, p, index)); });
     if (step.node === 'switch') params.appendChild(casesControl(step));
+    if (def.branches && def.branches.param) params.appendChild(choicesControl(step, def, index));
+    if (def.branches) {
+      params.appendChild(h('span', { class: 'help', text: (def.waits ? 'The workflow waits here until there is an answer. ' : '')
+        + 'On the canvas, each output leads to what should happen that way' + ((def.branches.also || []).length
+          ? ', and "' + def.branches.also.map(function (a) { return a.label; }).join('", "') + '" is there too.' : '.') }));
+    }
     if (step.node === 'set') params.appendChild(fieldsControl(step, index));
     if (step.node === 'if') {
       params.appendChild(h('span', { class: 'help', text: 'On the canvas, wire the True output and the False output to what should happen each way.' }));
@@ -1089,6 +1120,40 @@
       h('span', { class: 'grow' }),
       h('span', { class: 'help', text: 'A field that is just one dropped-in field keeps its type, so a number stays a number. A name like person.name makes a field inside another.' })));
     return h('div', { class: 'param' }, h('div', { class: 'param-label' }, h('span', { class: 'name', text: 'Fields' })), box);
+  }
+
+  // The choices of a building's action that branches (the buttons under a Telegram message):
+  // each is some text, and gets its own output on the canvas.
+  function choicesControl(step, def, index) {
+    var rerender = function () { touch(); renderEditor(); renderFlow(); };
+    var branches = def.branches, item = branches.item || 'Choice';
+    var box = h('div', { class: 'table' });
+    var choices = step.choices = step.choices || [newChoice()];
+    choices.forEach(function (choice, i) {
+      var slot = makeSlot(choice.label, {
+        label: item + ' ' + (i + 1), placeholder: index > 0 ? item + ' ' + (i + 1) + ': type its text, or drop a field here' : item + ' ' + (i + 1),
+        onchange: function (text) { choice.label = text; renderFlow(); }
+      });
+      box.appendChild(h('div', { class: 'rule choice' }, slot,
+        h('button', { type: 'button', class: 'x', 'aria-label': 'Remove ' + item.toLowerCase() + ' ' + (i + 1), disabled: choices.length < 2, onclick: function () {
+          choices.splice(choices.indexOf(choice), 1);
+          if (step.next) delete step.next[choice.id];
+          rerender();
+        } }, icon('close'))));
+    });
+    box.appendChild(h('div', { class: 'table-foot rule' },
+      h('button', { type: 'button', class: 'btn small', disabled: choices.length >= (branches.max || 12), onclick: function () {
+        choices.push(newChoice()); rerender();
+      } }, icon('add'), 'Add a ' + item.toLowerCase()),
+      h('span', { class: 'grow' }), h('span', { class: 'help', text: 'Each one is an output on the canvas: the run goes out of the one that was chosen.' })));
+    return h('div', { class: 'param' }, h('div', { class: 'param-label' }, h('span', { class: 'name', text: branches.label || 'Choices' })), box);
+  }
+
+  // A setting the building fills from this workflow's own trigger when it is left empty.
+  function fromTrigger(step, param) {
+    var first = wf.steps[0];
+    if (!param.from_trigger || !first || first === step || first.node !== 'event' || first.connection !== step.connection) return false;
+    return (defOf(first).out || []).some(function (f) { return f.key === param.from_trigger; });
   }
 
   // A Switch's cases: each is a comparison with the field above, and gets its own branch.
@@ -1179,7 +1244,8 @@
   function paramControl(step, def, param, index) {
     var value = paramValue(step, param);
     var wrap = h('div', { class: 'param' });
-    var label = h('div', { class: 'param-label' }, h('span', { class: 'name' }, param.label, param.required ? null : h('em', { text: '  optional' })));
+    var auto = fromTrigger(step, param);
+    var label = h('div', { class: 'param-label' }, h('span', { class: 'name' }, param.label, param.required && !auto ? null : h('em', { text: '  optional' })));
     var set = function (v) { step.params[param.key] = v; };
     var rerender = function () { touch(); renderEditor(); renderFlow(); };
 
@@ -1210,7 +1276,7 @@
       } else {
         wrap.appendChild(makeSlot(value, {
           label: param.label, multi: param.type === 'text',
-          placeholder: param.placeholder || (index > 0 ? 'Type, or drop a field here' : 'Type a value'),
+          placeholder: auto ? 'Taken from the trigger. Leave it empty.' : param.placeholder || (index > 0 ? 'Type, or drop a field here' : 'Type a value'),
           onchange: function (text) { set(text); }
         }));
       }
@@ -1294,6 +1360,7 @@
     out.appendChild(h('p', { class: 'out-note', text: result
       ? (index === 0 && result.real === false ? 'Sample data. Real data shows here once this trigger has fired.'
         : result.heard ? 'Heard at ' + result.at + ': ' + result.heard
+        : result.hint ? result.hint
         : result.note ? result.note + '. This is the first one: steps inside the loop get each in turn.' : 'From the test you just ran')
       : 'From your last test' }));
     var rows = flatten(body), json = h('div', { class: 'json' }, h('div', { text: '{' }));
@@ -1376,7 +1443,7 @@
     renderEditor(); renderFlow();
     post(data.urls.test_step, { steps: wf.steps, uid: step.uid }).then(function (answer) {
       if (answer.ok) {
-        results[step.uid] = { status: answer.stopped ? 'stopped' : 'ok', output: answer.output, ms: answer.ms, real: answer.real, stopped: answer.stopped, took: answer.took, note: answer.note, error: answer.error };
+        results[step.uid] = { status: answer.stopped ? 'stopped' : 'ok', output: answer.output, ms: answer.ms, real: answer.real, stopped: answer.stopped, took: answer.took, note: answer.note, hint: answer.hint, error: answer.error };
         if (answer.took !== 'Error') samples[step.uid] = answer.output;
       } else results[step.uid] = { status: 'failed', error: answer.error || 'This step failed.' };
       if (editing === step.uid) renderEditor();
@@ -1404,6 +1471,7 @@
     else if (!hasTrigger()) toast('Add a trigger: the workflow needs one to start.', true);
   }
 
+  wf.steps.forEach(function (step) { syncBranches(step); });
   centre(); renderHead(); renderFlow();
   if (data.openPicker) openPicker('trigger');
 })();

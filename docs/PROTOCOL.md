@@ -80,6 +80,9 @@ All bodies are JSON (UTF-8). All paths below are fixed and sit outside any langu
 - A param may state its limits: `"max_length"` for text, `"min"` and `"max"` for numbers.
   Switchboard shows them next to the setting and refuses a value outside them before sending
   anything, so say them here rather than only answering `422`.
+- A `string` param that holds several lines (the text of a message) adds `"long": true` and
+  gets a taller box.
+- A param may add `"from_trigger": "<field key>"` (see "Settings filled from the trigger").
 
 ### How strictly this is held
 
@@ -149,6 +152,78 @@ instead of a text box:
   what it does have, as before).
 - Use `choices` instead when the list is fixed in the code (a status, a channel).
 
+### Settings filled from the trigger
+
+Some params only ever repeat something the workflow's trigger gave: the conversation a
+Telegram command came in, for the step that replies in it. Such a param says so:
+
+```json
+{"key": "conversation", "type": "string", "label": "Conversation", "required": true,
+ "from_trigger": "conversation"}
+```
+
+When the setting is left empty and the workflow starts with one of **this building's** events
+that carries that field, Switchboard sends the trigger's value. The builder shows it as filled
+in by itself, and the admin can still put something else there. In any other workflow the
+param behaves as usual (so a `required` one has to be filled).
+
+### Actions that branch
+
+An action may send the run down one of several outputs, the way a Switch does:
+
+```json
+{"name": "telegram.menu", "kind": "action", "title": "Send buttons and wait for a choice",
+ "branches": {"param": "buttons", "label": "Buttons", "item": "Button", "max": 12,
+              "also": [{"key": "timeout", "label": "No answer"}]},
+ "params": [...], "output": [...]}
+```
+
+- `param`: the admin writes a list of choices in the step (here, the buttons), and each one is
+  an output on the canvas. Switchboard sends them as this param, which is **not** listed in
+  `params`: `"buttons": [{"value": "c4f1a2", "label": "My last order"}]`. `value` is opaque
+  (at most 24 letters and digits) and stays the same for as long as the choice exists; `label`
+  is text of at most 60 characters and may have been filled from earlier steps' fields. There
+  is always at least one and at most `max` (12 when not given, never more than 12). `label`
+  names the list in the builder and `item` one entry of it.
+- `also`: outputs the step always has, drawn after the choices: `key` (lowercase letters,
+  digits and underscores; not `main` or `error`) and a `label` for the canvas.
+- At least one of `param` and `also` is there.
+- The answer carries `"branch"`: the `value` of one of the choices sent, or a `key` from
+  `also`. The run leaves by that output. Anything else fails the step. Declare `branch` in
+  `output` like any other field if workflows should be able to read it.
+
+### Actions that wait
+
+An action may take a long time to finish because it waits for a person: a button to be
+pressed, a question to be answered. It says so with `"waits"`:
+
+```json
+{"name": "telegram.menu", "kind": "action", "waits": {"seconds": 86400}, ...}
+```
+
+- The call carries `X-Switchboard-Resume: <url>`, an address under this connection's
+  `webhook_url`, good for this one step of this one run.
+- The building does the first part (sends the message), remembers the address, and answers
+  **`202`** with the output it has so far (`{"message_id": "tgm_12"}`). The run is then shown
+  as waiting. Answering `200` instead means there was nothing to wait for: the run carries on
+  at once with that answer.
+- When the person has answered, the building POSTs to the address, signed exactly like an event
+  (section 4):
+  ```json
+  {"output": {"choice": "My last order", "text": ""}, "branch": "c4f1a2"}
+  ```
+  `output` is merged over what the `202` gave; `branch` is there when the action branches.
+  Switchboard answers `200 {"ok": true}` and the run carries on. `410` means the run is no
+  longer waiting (it timed out, or was answered already): drop it, don't retry. Retry anything
+  else a few times, like an event.
+- One answer per wait. After `seconds` (at most 7 days; 24 hours when not given) Switchboard
+  stops waiting by itself: the run leaves by the `timeout` output if `branches.also` has that
+  key, otherwise it ends there, logged as stopped.
+- **Without the header** (someone pressed "Test this step" in the builder), do the first part
+  and answer `200` with what a finished step would give as far as it is known; nothing waits.
+- A repeated `Idempotency-Key` answers the stored `202` and sends nothing again; the wait it
+  started still stands.
+
 Buildings should hold themselves to it as well: each has `switchboard/contract.py`, and its
 tests check every action's answer and every event it emits against its own manifest.
 - `method` is always `POST` and `path` is relative to `api_base`.
@@ -191,6 +266,7 @@ Every call carries `Authorization: Bearer <api_key>`.
 | --- | --- |
 | `GET {api_base}/` | `{"ok": true, "building": "…", "instance": "…", "connection_id": "…"}`. Checks the key. |
 | `POST {api_base}{path}` | Runs an action from the manifest. Body: an object of its params. |
+| `POST {api_base}{path}` with `X-Switchboard-Resume` | The same, for an action that `waits` (section 1): it may answer `202`. |
 | `GET {api_base}/options/<name>` | A list a param's `options` names: `{"options": [{"value": "Cook", "label": "Cook"}, …]}`, in the order to show them, at most 500. An unknown name is `404` `unknown_options`. Reads only. |
 | `DELETE {api_base}/connection` | Switchboard disconnecting. The key stops working, events stop. `{"ok": true}`. |
 
@@ -266,6 +342,33 @@ so an admin can see that calls are going through, and prunes it (keep about two 
 Nothing is sent while no Switchboard is connected, and emitting must never slow down or
 break the thing that caused the event: failures are logged, not raised.
 
+Switchboard's `202` says what it did: `{"ok": true, "duplicate": false, "runs": 1}`. `runs` is
+how many workflows the event started (`0`: none is listening, or the one it was for is
+switched off).
+
+### Events for one workflow
+
+Usually an event goes to every workflow that starts with it. For some triggers the building
+decides which workflow gets each event: Post Office lets its admin choose the workflow that
+handles each Telegram command. Such a trigger says `"targeted": true` in the manifest, and:
+
+- The building asks Switchboard which workflows start with the trigger, to offer them in its
+  own settings. `POST <webhook_url>/workflows` with `{"trigger": "telegram.command"}`, signed
+  like an event (`X-Switchboard-Signature` over the raw body). Answer `200`:
+  ```json
+  {"workflows": [{"id": "12", "name": "Order status", "enabled": true,
+                  "url": "https://switchboard.example.org/workflows/12/"}]}
+  ```
+  Workflows that are switched off are listed too (`enabled: false`), so one can be picked while
+  it is still being built. Ask whenever the list is shown; don't keep a copy beyond the id and
+  name of the one that was picked.
+- The event's envelope carries `"workflow": "12"`. Only that workflow starts, and only if it
+  still starts with this trigger. The answer's `runs` is `0` when it didn't (switched off,
+  deleted, or its trigger changed), so the building can tell the person that nothing happened.
+- While that workflow is switched off, the event is kept for it as a missed call like any
+  other, and "Test this step" on its trigger hears it.
+- An event of a targeted type without `workflow` goes to every workflow that starts with it.
+
 ## 5. What each building offers
 
 A building's manifest is the full, current list: read `/.well-known/switchboard` on a running
@@ -325,7 +428,32 @@ Recipes use: `staff.find` (`email` → `found`, `staff_id`), `staff.ensure` (`na
 is the card type's name** on Pavilion's Staff cards page, so use one label for everyone),
 `shift.add` (`staff_id`, `starts_at`, `ends_at`; a shift can't run past midnight).
 
-## 6. Notes from the first two buildings
+### Post Office (`post-office`): 8 events, 14 actions
+
+Post Office sends the email, Telegram and push messages, and owns the Telegram bots. It is the
+first building to use targeted events, actions that branch and actions that wait.
+
+- **Telegram commands**: `telegram.command` ("Telegram command received", `targeted`): in Post
+  Office's Commands screen each command is passed to one workflow, chosen from the list it reads
+  from Switchboard. It gives `command`, `text`, `arguments`, `conversation`, `bot`, `connected`
+  and the person. The workflow answers in the chat with `telegram.reply`, `telegram.menu`
+  ("Send buttons and wait for a choice": one output per button, plus `timeout`) and
+  `telegram.question` ("Ask a question and wait for the answer": gives `answer`). All three take
+  `conversation` (filled from the trigger), `text` and `replace` (the `message_id` of an earlier
+  step, to change that message instead of sending another), and give `message_id`. A
+  conversation stays open for 24 hours after the command or the last answer.
+- **Messages**: `email.send` (a subject and text, no template), `message.send_template` (one of
+  Post Office's templates, with its variables as `name = value` lines), `notification.send`
+  (Telegram, email or both, to one person), all by email address.
+- **Lists**: `campaign.send` (a newsletter from a template to lists), `notification.send_list`,
+  `list.members` (a list to loop over), `list.add` (a newsletter list needs the words the person
+  agreed to), `list.remove`.
+- **People**: `person.find`, `person.ensure`, `person.unsubscribe`.
+- **Events**: Telegram connected and disconnected, someone joined or left a list
+  (`person.subscribed`, `person.unsubscribed`), `email.bounced`, `message.failed`,
+  `campaign.sent`.
+
+## 6. Notes from the first buildings
 
 - A building that is being asked too fast answers `503` with `Retry-After`, not `429`,
   because Switchboard retries 5xx and never 4xx.
@@ -337,3 +465,8 @@ is the card type's name** on Pavilion's Staff cards page, so use one label for e
   minute and says why in its run log.
 - Dates without a time are text `YYYY-MM-DD` and times of day `HH:MM`: there is no type for
   them yet.
+- The address in `X-Switchboard-Resume` and the `/workflows` address both start with the
+  `webhook_url` the building got when it connected, so a building can (and Post Office does)
+  refuse a resume address that doesn't.
+- A wait the building has given up on (the person started something else) is not reported:
+  Switchboard's own timeout ends it.

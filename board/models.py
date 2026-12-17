@@ -98,6 +98,9 @@ class Connection(models.Model):
     webhook_secret_enc = models.TextField(blank=True, default='')
     remote_id = models.CharField(max_length=80, blank=True, default='')
     hook_token = models.CharField(max_length=64, unique=True, default=new_token)
+    # The address the building was given for its events when it connected. Answers to waiting
+    # steps and the workflow list sit under it, so they are built from this, not from today's host.
+    webhook_url = models.CharField(max_length=400, blank=True, default='')
     state = models.CharField(max_length=64, blank=True, default='')
     status = models.CharField(max_length=12, default=PENDING)
     last_error = models.CharField(max_length=300, blank=True, default='')
@@ -205,6 +208,8 @@ def new_dedupe():
 
 class Run(models.Model):
     QUEUED, RUNNING, SUCCEEDED, FAILED, STOPPED = 'queued', 'running', 'succeeded', 'failed', 'stopped'
+    # Parked at a step that waits for a person (a button to be pressed): the building calls back.
+    WAITING = 'waiting'
     DONE = (SUCCEEDED, FAILED, STOPPED)
 
     workflow = models.ForeignKey(Workflow, on_delete=models.CASCADE, related_name='runs')
@@ -224,6 +229,8 @@ class Run(models.Model):
     failed_uid = models.CharField(max_length=24, blank=True, default='')
     error = models.CharField(max_length=500, blank=True, default='')
     retries = models.PositiveIntegerField(default=0)
+    # While waiting: when Switchboard gives up on the answer (engine.expire_waits).
+    wait_until = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
@@ -241,6 +248,7 @@ class Run(models.Model):
 
 class RunStep(models.Model):
     OK, FAILED, STOPPED, SKIPPED = 'ok', 'failed', 'stopped', 'skipped'
+    WAITING = 'waiting'     # the building has done its first part and will call back (engine.resume)
 
     run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name='step_results')
     index = models.PositiveIntegerField()
@@ -256,6 +264,8 @@ class RunStep(models.Model):
     error = models.CharField(max_length=500, blank=True, default='')
     tries = models.PositiveIntegerField(default=1)
     duration_ms = models.PositiveIntegerField(default=0)
+    # The last part of the address a building answers a waiting step at; secret, single use.
+    resume_token = models.CharField(max_length=64, blank=True, default='', db_index=True)
 
     class Meta:
         ordering = ['index']

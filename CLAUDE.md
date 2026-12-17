@@ -27,7 +27,7 @@ One app, `board`.
 
 | File | What it holds |
 | --- | --- |
-| `docs/PROTOCOL.md` | The contract with buildings. Town Hall and Pavilion implement it in their own `switchboard` apps; change it only together with them |
+| `docs/PROTOCOL.md` | The contract with buildings. Town Hall, Pavilion and Post Office implement it in their own `switchboard` apps; change it only together with them |
 | `models.py` | `Settings` (singleton, `Settings.load()`), `Secret`, `Folder`, `Connection`, `Workflow` (steps are JSON), `Event`, `Run`, `RunStep` |
 | `nodes.py` | What every kind of step is. Built-ins (`manual`, `schedule`, `webhook`, `failure`, `condition` = Filter, `if`, `switch`, `loop` = For each, `fail` = Stop with an error, the Data and Date and time steps, `http`) are described here, grouped for the picker by `CATEGORIES`; `event` and `action` nodes are generated from a connection's manifest. `catalog()` feeds the picker, `problems()` says why a workflow can't run |
 | `transform.py` | The Data and Date and time steps (`nodes.TRANSFORMS`): conversions, Calculate, Change text, Set fields, reading/changing/formatting dates. Pure, so the builder works them out on sample data |
@@ -38,7 +38,7 @@ One app, `board`.
 | `engine.py` | `start_run`, `execute` (retries on network errors and 5xx, never 4xx), `retry` (from the failed step), `receive_event`, missed events and replay, "a workflow failed" |
 | `worker.py` | The background thread (`submit`, `kick`), schedules (`next_fire`, `fire_schedules`), pruning |
 | `recipes.py` | Ready-made workflows built from connected buildings |
-| `views/` | `account` (setup, sign in), `workflows`, `builder` (page + JSON calls), `runs`, `connections` (Buildings), `settings`, `hooks` (what other servers call) |
+| `views/` | `account` (setup, sign in), `workflows`, `builder` (page + JSON calls), `runs`, `connections` (Buildings), `settings`, `hooks` (what other servers call: events, answers to waiting steps, the workflow list) |
 | `static/board/board.css` | All styles: tokens at the top, then shared pieces, then one block per screen |
 | `static/board/builder.js` | The builder: canvas, picker, node editor. `ui.js`: toasts, confirms, live regions |
 
@@ -54,6 +54,24 @@ One app, `board`.
   `nodes.before` (the steps a step can read from) and `nodes.find`; `nodes.upgrade` turns the two
   older shapes (a plain list, and a tree with `branches`) into this one, so call it before
   reading stored steps. `builder.js` mirrors these (`ports`, `downstream`, `before`, `tidy`).
+- **A building's action with several outputs** (PROTOCOL.md, "Actions that branch": Post Office's
+  "Send buttons and wait for a choice"): the admin's choices are in `step["choices"]`
+  (`[{"id", "label"}]`, sent to the building as the manifest's `branches.param`) and the outputs
+  the manifest always has in `step["also"]`, both kept on the step by `clean_steps` so
+  `nodes.ports` needs no manifest (`nodes.branching`). The answer's `branch` says which output.
+- **Steps that wait for a person** (PROTOCOL.md, "Actions that wait"): the action is called with
+  `X-Switchboard-Resume`; on a `202` the RunStep is `waiting` (with a `resume_token`) and the Run
+  is `waiting` until the building posts the answer to `/hooks/building/<token>/resume/<resume>`
+  (`engine.resume`), which stores the step's output and queues the run again; `execute` then
+  skips what is done, as on a retry. `engine.expire_waits` (worker) ends waits nobody answered:
+  out of the `timeout` output if the step has one, else the run is stopped. "Test this step"
+  sends no resume address, so nothing waits.
+- **Settings filled from the trigger**: a param with `from_trigger` left empty takes that field
+  of the trigger when the workflow starts with the same building's event (`engine._settings_of`,
+  `nodes.from_trigger`; `engine.TRIGGER` is the key the trigger rides under in a step's view).
+- **Events for one workflow**: an envelope with `"workflow": "<id>"` starts only that workflow
+  (`engine.meant_for`, `engine.trigger_events`); a building reads the workflows that start with
+  one of its triggers at `/hooks/building/<token>/workflows` (`hooks.building_workflows`).
 - **For each** (`loop`): its `list` setting is a list field (protocol type `list`: an array of
   objects whose fields the manifest gives as `items`) or text with commas. The steps wired to
   `each` run once per item and read `{{<loop uid>.item.<field>}}`, `.index`, `.count`; then the

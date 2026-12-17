@@ -40,6 +40,8 @@ urlpatterns = [
 
     # Called by other servers: fixed paths, no sign-in (signature or secret token instead).
     path('hooks/building/<str:token>', views.building_hook, name='building_hook'),
+    path('hooks/building/<str:token>/workflows', views.building_workflows, name='building_workflows'),
+    path('hooks/building/<str:token>/resume/<str:resume>', views.building_resume, name='building_resume'),
     path('hooks/w/<str:token>', views.workflow_hook, name='workflow_hook'),
     path('hooks/w/<str:token>/test', views.workflow_hook_test, name='workflow_hook_test'),
     path('healthz', views.healthz, name='healthz'),

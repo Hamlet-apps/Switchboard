@@ -37,6 +37,54 @@ def building_hook(request, token):
     return JsonResponse({'ok': True, 'duplicate': event is None, 'runs': len(runs)}, status=202)
 
 
+def _signed_call(request, token):
+    """A building calling one of the addresses under its webhook URL: (connection, body) or an error response."""
+    connection = Connection.objects.filter(hook_token=token).exclude(status=Connection.PENDING).first()
+    if connection is None:
+        return None, _error(410, 'gone', 'This Switchboard no longer knows this connection.')
+    if not buildings.verify_signature(connection, request.body, request.headers.get('X-Switchboard-Signature', '')):
+        return None, _error(401, 'bad_signature', "The signature doesn't match.")
+    try:
+        body = json.loads(request.body) if request.body else {}
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return None, _error(400, 'invalid_request', 'Expected a JSON object.')
+    return connection, body
+
+
+@csrf_exempt
+@require_POST
+def building_resume(request, token, resume):
+    """A building answering a step that waits for a person (docs/PROTOCOL.md, "Actions that wait")."""
+    connection, body = _signed_call(request, token)
+    if connection is None:
+        return body
+    outcome = engine.resume(connection, resume, body)
+    if outcome == 'gone':
+        return _error(410, 'gone', 'Nothing is waiting for this answer any more.')
+    if outcome == 'busy':
+        return _error(503, 'try_again', 'Not ready for the answer yet. Try again in a moment.')
+    return JsonResponse({'ok': True})
+
+
+@csrf_exempt
+@require_POST
+def building_workflows(request, token):
+    """The workflows that start with one of a building's triggers, for the building to offer in
+    its own settings (docs/PROTOCOL.md, "Events for one workflow")."""
+    connection, body = _signed_call(request, token)
+    if connection is None:
+        return body
+    type_ = body.get('trigger')
+    if not isinstance(type_, str) or connection.trigger(type_) is None:
+        return _error(422, 'invalid_params', 'Say which of your triggers: {"trigger": "<type>"}.')
+    base = Settings.load().public_url.rstrip('/')
+    found = [w for w in Workflow.objects.order_by('name', 'id') if engine.listens(w, connection.id, type_)]
+    return JsonResponse({'workflows': [
+        {'id': str(w.pk), 'name': w.name, 'enabled': w.enabled, 'url': f'{base}/workflows/{w.pk}/'} for w in found]})
+
+
 def _webhook_data(request):
     """What a webhook trigger gives: the body (JSON, form or text), the query, when it came."""
     try:

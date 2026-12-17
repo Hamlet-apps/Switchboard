@@ -1625,3 +1625,296 @@ class ExpressionTests(Base):
         self.assertEqual(ask('{{ t.started_by * 2 }}')['ok'], False)
         page = self.client.get(reverse('builder', args=[workflow.pk])).context['data']
         self.assertIn(('.toNumber()', '"12.50".toNumber() is 12.5'), page['expressionHelp'])
+
+
+PO_MANIFEST = {
+    'protocol': '1', 'building': 'post-office', 'name': 'Post Office', 'instance': 'Maple Grove',
+    'authorize_url': 'https://po.test/switchboard/authorize',
+    'token_url': 'https://po.test/switchboard/v1/token', 'api_base': 'https://po.test/switchboard/v1',
+    'triggers': [
+        {'type': 'telegram.command', 'title': 'Telegram command received', 'targeted': True,
+         'summary': '/{command} from {person.first_name}',
+         'fields': [{'key': 'command', 'type': 'string', 'example': 'pavilion'},
+                    {'key': 'arguments', 'type': 'string', 'example': ''},
+                    {'key': 'conversation', 'type': 'string', 'example': 'log_12'},
+                    {'key': 'person.first_name', 'type': 'string', 'example': 'Taras'}]},
+    ],
+    'actions': [
+        {'name': 'telegram.reply', 'kind': 'action', 'title': 'Reply in the chat', 'path': '/actions/telegram.reply',
+         'params': [{'key': 'conversation', 'type': 'string', 'label': 'Conversation', 'required': True,
+                     'from_trigger': 'conversation'},
+                    {'key': 'text', 'type': 'string', 'label': 'Message', 'required': True, 'long': True, 'max_length': 4096},
+                    {'key': 'replace', 'type': 'string', 'label': 'Put it in place of'}],
+         'output': [{'key': 'message_id', 'type': 'string', 'example': 'tgm_12'}]},
+        {'name': 'telegram.menu', 'kind': 'action', 'title': 'Send buttons and wait for a choice',
+         'path': '/actions/telegram.menu', 'waits': {'seconds': 3600},
+         'branches': {'param': 'buttons', 'label': 'Buttons', 'item': 'Button', 'max': 12,
+                      'also': [{'key': 'timeout', 'label': 'No answer'}]},
+         'params': [{'key': 'conversation', 'type': 'string', 'label': 'Conversation', 'required': True,
+                     'from_trigger': 'conversation'},
+                    {'key': 'text', 'type': 'string', 'label': 'Message', 'required': True, 'long': True}],
+         'output': [{'key': 'message_id', 'type': 'string', 'example': 'tgm_12'},
+                    {'key': 'choice', 'type': 'string', 'example': 'My last order'},
+                    {'key': 'branch', 'type': 'string', 'example': 'c1'}]},
+        {'name': 'telegram.question', 'kind': 'action', 'title': 'Ask a question and wait for the answer',
+         'path': '/actions/telegram.question', 'waits': {},
+         'params': [{'key': 'conversation', 'type': 'string', 'label': 'Conversation', 'required': True,
+                     'from_trigger': 'conversation'},
+                    {'key': 'text', 'type': 'string', 'label': 'Question', 'required': True, 'long': True}],
+         'output': [{'key': 'message_id', 'type': 'string', 'example': 'tgm_13'},
+                    {'key': 'answer', 'type': 'string', 'example': '0142'}]},
+    ],
+}
+
+
+class ConversationTests(Base):
+    """Steps that wait for a person and leave by the output they chose, settings filled from
+    the trigger, and events a building sends to one workflow (PROTOCOL.md, sections 1 and 4)."""
+
+    api = 'https://po.test/switchboard/v1/actions/'
+
+    def setUp(self):
+        super().setUp()
+        self.po = connect(PO_MANIFEST, 'po.test')
+
+    def action(self, uid, key, params=None, **more):
+        return {'uid': uid, 'node': 'action', 'connection': self.po.id, 'key': key, 'params': params or {}, 'next': {}, **more}
+
+    def menu_workflow(self, enabled=True, name='Pavilion menu'):
+        steps = [
+            {'uid': 't', 'node': 'event', 'connection': self.po.id, 'key': 'telegram.command', 'params': {}, 'next': {'main': 'm'}},
+            self.action('m', 'telegram.menu', {'text': 'What do you want to do, {{t.person.first_name}}?'},
+                        choices=[{'id': 'c1', 'label': 'My last order'}, {'id': 'c2', 'label': 'Gift card for {{t.person.first_name}}'}],
+                        also=[{'id': 'timeout', 'label': 'No answer'}],
+                        next={'c1': 'a', 'c2': 'b', 'timeout': 'late'}),
+            self.action('a', 'telegram.reply', {'text': 'Your last order is ready.', 'replace': '{{m.message_id}}'}),
+            self.action('b', 'telegram.reply', {'text': 'You chose {{m.choice}}.'}),
+            self.action('late', 'telegram.reply', {'text': 'Still there?'}),
+        ]
+        return Workflow.objects.create(name=name, steps=steps, enabled=enabled)
+
+    def command(self, event_id='evt_c1', workflow=None, command='pavilion'):
+        envelope = {'id': event_id, 'type': 'telegram.command', 'occurred_at': '2026-12-17T10:00:00-08:00',
+                    'subject': {'type': 'person', 'id': 'p_1'},
+                    'data': {'command': command, 'arguments': '', 'conversation': 'log_12', 'person': {'first_name': 'Taras'}}}
+        if workflow is not None:
+            envelope['workflow'] = str(workflow.pk)
+        return envelope
+
+    def signed(self, name, args, body, secret='hush'):
+        raw = json.dumps(body).encode()
+        signature = 'sha256=' + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        return self.client.post(reverse(name, args=args), raw, content_type='application/json',
+                                headers={'X-Switchboard-Signature': signature})
+
+    def answer(self, call, body, secret='hush'):
+        """The building answering a waiting step at the address it was given."""
+        token = call['headers']['X-Switchboard-Resume'].rsplit('/', 1)[1]
+        return self.signed('building_resume', [self.po.hook_token, token], body, secret)
+
+    def start_menu(self):
+        workflow = self.menu_workflow()
+        self.world.on('POST', self.api + 'telegram.menu', (202, {'message_id': 'tgm_12'}))
+        self.world.on('POST', self.api + 'telegram.reply', (200, {'message_id': 'tgm_13'}))
+        self.deliver(self.po, self.command(workflow=workflow))
+        return workflow, workflow.runs.get()
+
+    def test_the_manifest_is_one_switchboard_can_use(self):
+        from . import schema
+        self.assertEqual(schema.manifest_problems(PO_MANIFEST), ([], []))
+        definition = nodes.describe(self.action('m', 'telegram.menu'), {self.po.id: self.po})
+        self.assertEqual(definition['waits'], 3600)
+        self.assertEqual(definition['branches']['also'], [{'id': 'timeout', 'label': 'No answer'}])
+        text = next(p for p in definition['params'] if p['key'] == 'text')
+        self.assertEqual((text['type'], text['value_type']), ('text', 'string'))
+
+    def test_branches_that_make_no_sense_are_refused(self):
+        from . import schema
+        bad = json.loads(json.dumps(PO_MANIFEST))
+        bad['actions'][1]['branches'] = {'label': 'Buttons'}
+        bad['actions'][2]['branches'] = {'also': [{'key': 'main', 'label': 'Main'}]}
+        errors, _notes = schema.manifest_problems(bad)
+        self.assertEqual(len(errors), 2)
+        self.assertIn('"branches" should name', errors[0])
+
+    def test_a_menu_waits_and_the_run_goes_out_of_the_button_that_was_pressed(self):
+        workflow, run = self.start_menu()
+        self.assertEqual(run.status, Run.WAITING)
+        self.assertIsNotNone(run.wait_until)
+        call = self.world.to(self.api + 'telegram.menu')[0]
+        self.assertEqual(call['json'], {
+            'conversation': 'log_12', 'text': 'What do you want to do, Taras?',
+            'buttons': [{'value': 'c1', 'label': 'My last order'}, {'value': 'c2', 'label': 'Gift card for Taras'}]})
+        self.assertTrue(call['headers']['X-Switchboard-Resume'].startswith(
+            f'{Settings.load().public_url.rstrip("/")}/hooks/building/{self.po.hook_token}/resume/'))
+        waiting = run.step_results.get(uid='m')
+        self.assertEqual((waiting.status, waiting.output), (RunStep.WAITING, {'message_id': 'tgm_12'}))
+        self.assertEqual(self.world.to(self.api + 'telegram.reply'), [])
+
+        self.assertEqual(self.answer(call, {'branch': 'c2', 'output': {'choice': 'Gift card for Taras'}}, secret='wrong').status_code, 401)
+        response = self.answer(call, {'branch': 'c2', 'output': {'choice': 'Gift card for Taras'}})
+        self.assertEqual(response.status_code, 200)
+        run.refresh_from_db()
+        self.assertEqual(run.status, Run.SUCCEEDED)
+        self.assertEqual(run.context['m'], {'message_id': 'tgm_12', 'choice': 'Gift card for Taras', 'branch': 'c2'})
+        replies = self.world.to(self.api + 'telegram.reply')
+        self.assertEqual([r['json']['text'] for r in replies], ['You chose Gift card for Taras.'])
+        self.assertEqual(replies[0]['json']['conversation'], 'log_12')     # filled from the trigger
+        self.assertEqual(len(self.world.to(self.api + 'telegram.menu')), 1)   # the menu was not sent again
+        # One answer per wait.
+        self.assertEqual(self.answer(call, {'branch': 'c1'}).status_code, 410)
+
+    def test_the_runs_page_shows_a_waiting_run(self):
+        _workflow, run = self.start_menu()
+        page = self.client.get(reverse('runs') + f'?run={run.pk}').content.decode()
+        self.assertIn('Waiting for an answer', page)
+        self.assertIn('hourglass_top', page)
+
+    def test_an_answer_naming_no_output_fails_the_run(self):
+        _workflow, run = self.start_menu()
+        call = self.world.to(self.api + 'telegram.menu')[0]
+        self.assertEqual(self.answer(call, {'branch': 'nope'}).status_code, 200)
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.failed_uid), (Run.FAILED, 'm'))
+
+    def test_nobody_answering_goes_out_of_the_timeout_output(self):
+        _workflow, run = self.start_menu()
+        self.assertEqual(engine.expire_waits(), 0)
+        self.assertEqual(engine.expire_waits(timezone.now() + datetime.timedelta(hours=2)), 1)
+        run.refresh_from_db()
+        self.assertEqual(run.status, Run.SUCCEEDED)
+        self.assertEqual(run.context['m']['branch'], 'timeout')
+        self.assertEqual([r['json']['text'] for r in self.world.to(self.api + 'telegram.reply')], ['Still there?'])
+        call = self.world.to(self.api + 'telegram.menu')[0]
+        self.assertEqual(self.answer(call, {'branch': 'c1'}).status_code, 410)
+
+    def test_a_question_carries_on_with_the_answer_or_stops_when_none_comes(self):
+        steps = [
+            {'uid': 't', 'node': 'event', 'connection': self.po.id, 'key': 'telegram.command', 'params': {}, 'next': {'main': 'q'}},
+            self.action('q', 'telegram.question', {'text': 'What is your order number?'}, next={'main': 'r'}),
+            self.action('r', 'telegram.reply', {'text': 'Looking for order {{q.answer}}.'}),
+        ]
+        workflow = Workflow.objects.create(name='Order status', steps=steps, enabled=True)
+        self.assertEqual(nodes.problems(steps, {self.po.id: self.po}), [])
+        self.world.on('POST', self.api + 'telegram.question', (202, {'message_id': 'tgm_13'}))
+        self.world.on('POST', self.api + 'telegram.reply', (200, {'message_id': 'tgm_14'}))
+        self.deliver(self.po, self.command('evt_q1', workflow))
+        self.deliver(self.po, self.command('evt_q2', workflow))
+        second, first = workflow.runs.all()
+        self.assertEqual((first.status, second.status), (Run.WAITING, Run.WAITING))
+        calls = self.world.to(self.api + 'telegram.question')
+        self.assertEqual(self.answer(calls[0], {'output': {'answer': '0142'}}).status_code, 200)
+        first.refresh_from_db()
+        self.assertEqual(first.status, Run.SUCCEEDED)
+        self.assertEqual(self.world.to(self.api + 'telegram.reply')[0]['json']['text'], 'Looking for order 0142.')
+        engine.expire_waits(timezone.now() + datetime.timedelta(days=2))
+        second.refresh_from_db()
+        self.assertEqual(second.status, Run.STOPPED)
+        self.assertIn('Nobody answered', second.step_results.get(uid='q').note)
+
+    def test_an_action_that_had_nothing_to_wait_for_carries_on_at_once(self):
+        workflow = self.menu_workflow()
+        self.world.on('POST', self.api + 'telegram.menu', (200, {'message_id': 'tgm_12', 'branch': 'c1', 'choice': 'My last order'}))
+        self.world.on('POST', self.api + 'telegram.reply', (200, {'message_id': 'tgm_12'}))
+        self.deliver(self.po, self.command(workflow=workflow))
+        run = workflow.runs.get()
+        self.assertEqual(run.status, Run.SUCCEEDED)
+        self.assertEqual(self.world.to(self.api + 'telegram.reply')[0]['json'],
+                         {'conversation': 'log_12', 'text': 'Your last order is ready.', 'replace': 'tgm_12'})
+
+    def test_a_wait_inside_a_loop_picks_up_at_the_same_item(self):
+        steps = [
+            {'uid': 't', 'node': 'webhook', 'params': {}, 'next': {'main': 'l'}},
+            {'uid': 'l', 'node': 'loop', 'params': {'list': '{{t.body.chats}}'}, 'next': {'each': 'q', 'done': 'r'}},
+            self.action('q', 'telegram.question', {'conversation': '{{l.item}}', 'text': 'Coming?'}, next={'main': 'e'}),
+            self.action('e', 'telegram.reply', {'conversation': '{{l.item}}', 'text': 'You said {{q.answer}}'}),
+            self.action('r', 'telegram.reply', {'conversation': 'log_9', 'text': 'Everyone answered'}),
+        ]
+        workflow = Workflow.objects.create(name='Ask around', steps=steps, enabled=True)
+        self.world.on('POST', self.api + 'telegram.question', (202, {'message_id': 'tgm_1'}))
+        self.world.on('POST', self.api + 'telegram.reply', (200, {'message_id': 'tgm_2'}))
+        run = engine.start_run(workflow, {'body': {'chats': 'log_1, log_2'}}, 'Webhook')
+        engine.execute(run)
+        for said in ('yes', 'no'):
+            run.refresh_from_db()
+            self.assertEqual(run.status, Run.WAITING)
+            self.answer(self.world.to(self.api + 'telegram.question')[-1], {'output': {'answer': said}})
+        run.refresh_from_db()
+        self.assertEqual(run.status, Run.SUCCEEDED)
+        self.assertEqual([c['json']['conversation'] for c in self.world.to(self.api + 'telegram.question')], ['log_1', 'log_2'])
+        self.assertEqual([c['json']['text'] for c in self.world.to(self.api + 'telegram.reply')],
+                         ['You said yes', 'You said no', 'Everyone answered'])
+
+    def test_a_building_reads_the_workflows_that_start_with_its_trigger(self):
+        on = self.menu_workflow()
+        off = self.menu_workflow(enabled=False, name='A draft')
+        self.recipe()       # starts with Town Hall's event: not listed
+        response = self.signed('building_workflows', [self.po.hook_token], {'trigger': 'telegram.command'})
+        self.assertEqual(response.status_code, 200)
+        base = Settings.load().public_url.rstrip('/')
+        self.assertEqual(response.json()['workflows'], [
+            {'id': str(off.pk), 'name': 'A draft', 'enabled': False, 'url': f'{base}/workflows/{off.pk}/'},
+            {'id': str(on.pk), 'name': 'Pavilion menu', 'enabled': True, 'url': f'{base}/workflows/{on.pk}/'}])
+        self.assertEqual(self.signed('building_workflows', [self.po.hook_token], {'trigger': 'telegram.command'}, 'wrong').status_code, 401)
+        self.assertEqual(self.signed('building_workflows', [self.po.hook_token], {'trigger': 'nope'}).status_code, 422)
+
+    def test_an_event_for_one_workflow_starts_only_that_one(self):
+        first, second = self.menu_workflow(name='One'), self.menu_workflow(name='Two')
+        paused = self.menu_workflow(enabled=False, name='Paused')
+        Workflow.objects.filter(pk=paused.pk).update(paused_at=timezone.now() - datetime.timedelta(minutes=5))
+        self.world.on('POST', self.api + 'telegram.menu', (202, {'message_id': 'tgm_12'}))
+        response = self.deliver(self.po, self.command('evt_1', second))
+        self.assertEqual(response.json()['runs'], 1)
+        self.assertEqual((first.runs.count(), second.runs.count()), (0, 1))
+        # For a workflow that is switched off nothing starts, and the building is told so.
+        response = self.deliver(self.po, self.command('evt_2', paused))
+        self.assertEqual(response.json()['runs'], 0)
+        paused.refresh_from_db()
+        self.assertEqual([e.event_id for e in engine.missed_events(paused)], ['evt_2'])
+        # Without a workflow named, every listener starts.
+        self.assertEqual(self.deliver(self.po, self.command('evt_3')).json()['runs'], 2)
+        self.assertEqual([e.event_id for e in engine.missed_events(paused)], ['evt_2', 'evt_3'])
+
+    def test_the_conversation_is_only_asked_for_when_the_trigger_cannot_give_it(self):
+        connections = {c.id: c for c in Connection.objects.all()}
+        workflow = self.menu_workflow()
+        self.assertEqual(nodes.problems(workflow.steps, connections), [])
+        steps = [{'uid': 't', 'node': 'manual', 'params': {}, 'next': {'main': 'a'}},
+                 self.action('a', 'telegram.reply', {'text': 'Hello'})]
+        self.assertEqual(nodes.problems(steps, connections), ['"Reply in the chat" needs conversation.'])
+
+    def test_the_builder_keeps_a_menus_buttons_and_wires(self):
+        workflow = self.menu_workflow()
+        steps = json.loads(json.dumps(workflow.steps))
+        steps[1]['choices'].append({'id': 'timeout', 'label': 'Clashes with a fixed output'})
+        steps[1]['also'] = [{'id': 'made_up', 'label': 'Not in the manifest'}]
+        steps[1]['next']['made_up'] = 'a'
+        response = self.client.post(reverse('workflow_save', args=[workflow.pk]),
+                                    json.dumps({'name': workflow.name, 'steps': steps}), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        workflow.refresh_from_db()
+        menu = workflow.steps[1]
+        self.assertEqual([c['id'] for c in menu['choices']], ['c1', 'c2'])
+        self.assertEqual(menu['also'], [{'id': 'timeout', 'label': 'No answer'}])
+        self.assertEqual(menu['next'], {'c1': 'a', 'c2': 'b', 'timeout': 'late'})
+        self.assertEqual(nodes.ports(menu), ['c1', 'c2', 'timeout'])
+        self.assertEqual(nodes.port_label(menu, 'c1'), 'My last order')
+        page = self.client.get(reverse('builder', args=[workflow.pk])).content.decode()
+        self.assertIn('"branches"', page)
+        # A menu with no button, or one without text, can't be switched on.
+        menu['choices'] = [{'id': 'c1', 'label': ''}]
+        self.assertIn('"Send buttons and wait for a choice": every button needs some text.',
+                      nodes.problems(workflow.steps, {c.id: c for c in Connection.objects.all()}))
+
+    def test_testing_a_waiting_step_alone_sends_it_without_waiting(self):
+        workflow = self.menu_workflow(enabled=False)
+        self.world.on('POST', self.api + 'telegram.menu', (200, {'message_id': 'tgm_12'}))
+        response = self.client.post(reverse('workflow_test_step', args=[workflow.pk]),
+                                    json.dumps({'steps': workflow.steps, 'uid': 'm'}), content_type='application/json')
+        answer = response.json()
+        self.assertTrue(answer['ok'], answer)
+        call = self.world.to(self.api + 'telegram.menu')[0]
+        self.assertNotIn('X-Switchboard-Resume', call['headers'])
+        self.assertEqual(call['json']['conversation'], 'log_12')       # the trigger's sample
+        self.assertEqual(answer['output']['message_id'], 'tgm_12')
+        self.assertIn('waits here', answer['hint'])

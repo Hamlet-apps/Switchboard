@@ -8,6 +8,8 @@ A definition (also what the builder's JavaScript gets):
     {"id", "node", "connection", "key", "trigger", "title", "desc", "kind",
      "tile": {"icon"} or {"code", "bg", "fg"}, "params": [...], "out": [{"key", "example"}]}
 """
+import re
+
 from . import buildings, transform
 from .templating import MAP_OPS, OPS, UNARY, expressions_in, flatten, is_empty, unflatten
 
@@ -307,7 +309,46 @@ def _param(spec):
         out['default'] = spec['default']
     if not choices and isinstance(spec.get('options'), str) and spec['options']:
         out['options'] = spec['options']   # a list the building serves live: a dropdown in the builder
+    if out['type'] == 'string' and spec.get('long') is True:
+        out['type'], out['value_type'] = 'text', 'string'      # several lines: a taller box
+    if isinstance(spec.get('from_trigger'), str) and spec['from_trigger']:
+        out['from_trigger'] = spec['from_trigger']  # left empty, it takes this field of the building's own trigger
     return out
+
+
+CHOICE_LIMIT = 12
+PORT_KEY = re.compile(r'^[a-z][a-z0-9_]{0,23}$')
+RESERVED_PORTS = ('main', 'error', 'default', 'true', 'false', 'each', 'done')
+WAIT_DEFAULT, WAIT_MAX = 24 * 3600, 7 * 24 * 3600
+
+
+def _branches(action):
+    """An action's outputs when it has more than one (PROTOCOL.md, "Actions that branch"):
+    {"param", "label", "item", "max", "also": [{"id", "label"}]}, or None."""
+    spec = action.get('branches')
+    if not isinstance(spec, dict):
+        return None
+    also = [{'id': b['key'], 'label': str(b.get('label') or b['key'])[:60]}
+            for b in spec.get('also') or []
+            if isinstance(b, dict) and isinstance(b.get('key'), str) and PORT_KEY.match(b['key']) and b['key'] not in RESERVED_PORTS]
+    param = spec['param'] if isinstance(spec.get('param'), str) and spec['param'] else ''
+    if not param and not also:
+        return None
+    limit = spec.get('max') if isinstance(spec.get('max'), int) and not isinstance(spec.get('max'), bool) else CHOICE_LIMIT
+    return {'param': param, 'label': str(spec.get('label') or 'Choices')[:40], 'item': str(spec.get('item') or 'Choice')[:40],
+            'max': max(1, min(limit, CHOICE_LIMIT)), 'also': also}
+
+
+def _waits(action):
+    """How many seconds an action that waits for a person may take (PROTOCOL.md, "Actions that
+    wait"); 0 for an action that answers at once."""
+    spec = action.get('waits')
+    if spec is None or spec is False:
+        return 0
+    seconds = spec.get('seconds') if isinstance(spec, dict) else None
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
+        return WAIT_DEFAULT
+    return int(max(60, min(seconds, WAIT_MAX)))
 
 
 def _group(spec, name):
@@ -327,6 +368,7 @@ def _event(connection, trigger):
         'title': str(trigger.get('title') or trigger['type']), 'desc': str(trigger.get('description') or ''),
         'kind': connection.name, 'tile': buildings.look(connection.building, connection.name, connection),
         'params': [], 'out': _fields(trigger.get('fields')), 'summary': str(trigger.get('summary') or ''),
+        'targeted': trigger.get('targeted') is True,
     }
 
 
@@ -341,6 +383,7 @@ def _action(connection, action):
         'params': [_param(p) for p in action.get('params') or [] if isinstance(p, dict) and p.get('key')],
         'can_fail_on': True,
         'out': _fields(action.get('output')),
+        'branches': _branches(action), 'waits': _waits(action),
     }
 
 
@@ -428,6 +471,8 @@ def visible(param, values):
 #   Switch          {<case id>: uid, …, "default": uid}   with its cases in step["cases"]
 #   For each        {"each": uid, "done": uid}
 #   Stop with an error has none
+#   a building's action that branches  {<choice id>: uid, …, <fixed output>: uid}   with the admin's
+#                   choices in step["choices"] and the manifest's fixed outputs in step["also"]
 # A step with "on_error": "branch" also has "error", the way the run goes when it doesn't work.
 # An output can be left unconnected (the run ends there), and several outputs may lead to the
 # same step. `x`/`y` are where the step sits on the canvas. The trigger is always first.
@@ -442,7 +487,18 @@ def ports(step):
         return ['each', 'done']
     if step.get('node') == 'fail':
         return []
+    if branching(step):
+        own = [item['id'] for item in (step.get('choices') or []) + (step.get('also') or [])]
+        return own + ['error'] if on_error_output(step) else own
     return ['main', 'error'] if on_error_output(step) else ['main']
+
+
+def branching(step):
+    """Whether this is a building's action with several outputs: the choices the admin wrote
+    (`step["choices"]`: [{"id", "label"}]) and the ones its manifest always has (`step["also"]`).
+    Both are kept on the step (views.builder.clean_steps) so its outputs can be read without
+    the manifest."""
+    return step.get('node') == 'action' and bool(step.get('choices') or step.get('also'))
 
 
 def on_error_output(step):
@@ -461,11 +517,21 @@ def port_taken(step, output):
     node = step.get('node')
     if node == 'loop':
         return 'done'
-    if node in BRANCHING:
-        return (output or {}).get('branch') if isinstance(output, dict) else None
     if on_error_output(step) and isinstance(output, dict) and output.get('branch') == 'error':
         return 'error'
+    if node in BRANCHING or branching(step):
+        return (output or {}).get('branch') if isinstance(output, dict) else None
     return 'main'
+
+
+def from_trigger(param, step, trigger_step, trigger_definition):
+    """Whether a setting left empty is filled from the trigger (PROTOCOL.md, "Settings filled
+    from the trigger"): the param names a field, and the workflow starts with an event of the
+    same building that carries it."""
+    key = param.get('from_trigger')
+    return bool(key and trigger_step is not step and trigger_step.get('node') == 'event'
+                and trigger_step.get('connection') == step.get('connection')
+                and any(f['key'] == key for f in trigger_definition.get('out') or []))
 
 
 def new_cases():
@@ -480,6 +546,10 @@ def port_label(step, port):
         return 'True' if port == 'true' else 'False'
     if step.get('node') == 'loop':
         return 'Each item' if port == 'each' else 'When done'
+    if branching(step):
+        item = next((i for i in (step.get('choices') or []) + (step.get('also') or []) if i['id'] == port), None)
+        # A label may hold fields; on the canvas and in the run log they show as an ellipsis.
+        return (re.sub(r'\{\{[^{}]+\}\}', '…', item.get('label') or '').strip() or 'No name yet') if item else ''
     if step.get('node') != 'switch':
         return ''
     if port == 'default':
@@ -605,6 +675,7 @@ def _expression_problems(step, definition, uids):
     from . import expressions
     stored = list((step.get('params') or {}).values())
     stored += [case.get(key, '') for case in step.get('cases') or [] for key in ('value', 'value2')]
+    stored += [choice.get('label', '') for choice in step.get('choices') or []]
     stored += [field.get('value', '') for field in step.get('fields') or []]
     found = []
     for value in stored:
@@ -643,6 +714,8 @@ def problems(steps, connections):
             found.append(f'"{definition["title"]}" is a trigger. Only the first step can be one.')
         values = {**new_params(definition), **(step.get('params') or {})}
         for param in definition['params']:
+            if is_empty(values.get(param['key'])) and from_trigger(param, step, steps[0], first):
+                continue        # filled from the trigger when the run starts
             if param.get('required') and visible(param, values) and is_empty(values.get(param['key'])):
                 found.append(f'"{definition["title"]}" needs {param["label"].lower()}.')
             elif step.get('node') == 'action' and visible(param, values):
@@ -662,6 +735,13 @@ def problems(steps, connections):
             for case in step.get('cases') or []:
                 if is_empty(case.get('value')):
                     found.append('A Switch case has nothing to compare with.')
+        wanted = definition.get('branches') or {}
+        if wanted.get('param'):
+            item = wanted['item'].lower()
+            if not step.get('choices'):
+                found.append(f'"{definition["title"]}" needs at least one {item}.')
+            elif any(is_empty(choice.get('label')) for choice in step['choices']):
+                found.append(f'"{definition["title"]}": every {item} needs some text.')
         found += _expression_problems(step, definition, uids)
         if step.get('node') == 'set' and not any(str(f.get('name') or '').strip() for f in step.get('fields') or []):
             found.append('"Set fields" needs at least one field with a name.')

@@ -73,6 +73,18 @@ def _clean_cases(raw):
     return cases or nodes.new_cases()
 
 
+def _clean_choices(raw, limit):
+    """The choices of a building's action that branches (its buttons): each is an output."""
+    choices, ids = [], set()
+    for choice in raw if isinstance(raw, list) else []:
+        key = str(choice.get('id', '')) if isinstance(choice, dict) else ''
+        if key in nodes.RESERVED_PORTS or not UID.match(key) or key in ids or len(choices) >= limit:
+            continue
+        ids.add(key)
+        choices.append({'id': key, 'label': str(choice.get('label', ''))[:500]})
+    return choices
+
+
 FIELD_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_ .-]{0,79}$')
 
 
@@ -102,6 +114,7 @@ def clean_steps(raw):
     """
     raw = nodes.upgrade([item for item in raw if isinstance(item, dict)]) if isinstance(raw, list) else []
     steps, seen = [], set()
+    connections = _connections() if any(item.get('node') == 'action' for item in raw) else {}
     for item in raw:
         uid, node = str(item.get('uid', '')), item.get('node')
         if not UID.match(uid) or uid in seen or uid == 'secret' or node not in KNOWN or len(steps) >= 80:
@@ -118,6 +131,20 @@ def clean_steps(raw):
             step['fields'] = _clean_fields(item.get('fields'))
         if node in nodes.CAN_FAIL_ON and item.get('on_error') == 'branch':
             step['on_error'] = 'branch'
+        if node == 'action':
+            # A building's action with several outputs: the admin's choices, and the outputs its
+            # manifest always has, kept on the step so its wiring can be read without the manifest.
+            branches = nodes.describe(step, connections).get('branches')
+            if branches:
+                taken = {extra['id'] for extra in branches['also']}
+                if branches['param']:
+                    step['choices'] = [c for c in _clean_choices(item.get('choices'), branches['max']) if c['id'] not in taken]
+                step['also'] = branches['also']
+            elif isinstance(item.get('also'), list) or isinstance(item.get('choices'), list):
+                # The building is away (disconnected or changed): keep the outputs as they were, so the wires stay.
+                step['choices'] = _clean_choices(item.get('choices'), nodes.CHOICE_LIMIT)
+                step['also'] = [{'id': str(e['id']), 'label': str(e.get('label', ''))[:60]} for e in item.get('also') or []
+                                if isinstance(e, dict) and nodes.PORT_KEY.match(str(e.get('id', '')))][:nodes.CHOICE_LIMIT]
         step['_wires'] = item.get('next') if isinstance(item.get('next'), dict) else {}
         steps.append(step)
     steps.sort(key=lambda step: step['node'] not in nodes.TRIGGERS)     # stable: the trigger first
@@ -243,10 +270,13 @@ def _sample_context(workflow, earlier, connections):
     ctx = {}
     for index, step in enumerate(earlier):
         sample = workflow.samples.get(step['uid'])
+        if index == 0 and isinstance(sample, dict):
+            ctx[engine.TRIGGER] = engine.trigger_view(step, sample)
         if not isinstance(sample, dict):
             definition = nodes.describe(step, connections)
             if index == 0:
                 sample = engine.trigger_sample(workflow, step, definition)[0]
+                ctx[engine.TRIGGER] = engine.trigger_view(step, sample)
             elif step['node'] in nodes.TRANSFORMS:
                 # These only work values out, so the real answer costs nothing.
                 try:
@@ -289,8 +319,13 @@ def workflow_test_step(request, workflow, body):
             result = {'ok': True, 'output': output, 'real': True}
             if step['node'] == 'loop':
                 result['note'] = note
-            if step['node'] in nodes.BRANCHING:
+            if step['node'] in nodes.BRANCHING or (nodes.branching(step) and output.get('branch') in nodes.ports(step)):
                 result['took'] = note
+            if definition.get('waits'):
+                result['hint'] = ('Sent. In a real run the workflow waits here for the answer; '
+                                  'this test doesn\'t wait, so the answer below is partly sample data.')
+                output = {**nodes.example_output(definition), **output}
+                result['output'] = output
         except engine.Stop:
             output = {'passed': False}
             result = {'ok': True, 'output': output, 'real': True, 'stopped': True}
@@ -369,8 +404,7 @@ def workflow_listen(request, workflow, body):
     if not isinstance(after, int):
         latest = Event.objects.order_by('-pk').values_list('pk', flat=True).first()
         return JsonResponse({'ok': True, 'listening': True, 'after': latest or 0})
-    event = (Event.objects.filter(connection=connection, type=step['key'], pk__gt=after)
-             .order_by('pk').first())
+    event = engine.trigger_events(workflow, step).filter(pk__gt=after).order_by('pk').first()
     if event is None:
         return JsonResponse({'ok': True, 'listening': True, 'after': after})
     output = event.payload.get('data') if isinstance(event.payload.get('data'), dict) else {}
@@ -416,10 +450,10 @@ def workflow_test(request, workflow, body):
     run.refresh_from_db()
     # A step inside a loop has a result per item: show the worst, and keep the first item's
     # output as its sample.
-    rank = {'failed': 0, 'stopped': 1, 'ok': 2}
+    rank = {'failed': 0, 'stopped': 1, 'waiting': 2, 'ok': 3}
     results, samples = {}, {}
     for result in run.step_results.all():
-        if result.uid not in results or rank.get(result.status, 3) < rank.get(results[result.uid].status, 3):
+        if result.uid not in results or rank.get(result.status, 4) < rank.get(results[result.uid].status, 4):
             results[result.uid] = result
     for key, value in run.context.items():
         uid, _, iteration = key.partition('@')

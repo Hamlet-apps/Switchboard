@@ -69,6 +69,7 @@ def work():
     fire_schedules()
     stale = timezone.now() - datetime.timedelta(seconds=STUCK)
     Run.objects.filter(status=Run.RUNNING, started_at__lt=stale).update(status=Run.QUEUED)
+    engine.expire_waits()       # answers that never came: those runs carry on (queued again) or end
     while True:
         run = Run.objects.filter(status=Run.QUEUED).order_by('created_at', 'id').first()
         if run is None:

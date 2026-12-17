@@ -12,12 +12,13 @@ from django.views.decorators.http import require_POST
 from .. import engine, nodes, worker
 from ..models import Connection, Run, RunStep, Settings, Workflow
 
-STATUSES = [('all', 'All'), ('succeeded', 'Succeeded'), ('failed', 'Failed'), ('stopped', 'Stopped')]
+STATUSES = [('all', 'All'), ('succeeded', 'Succeeded'), ('failed', 'Failed'), ('stopped', 'Stopped'),
+            ('waiting', 'Waiting for an answer')]
 RANGES = [(1, 'Today'), (7, 'Last 7 days'), (30, 'Last 30 days'), (0, 'Everything kept')]
 LOOK = {
     'succeeded': ('check_circle', 'Succeeded'), 'failed': ('error', 'Failed'),
     'stopped': ('do_not_disturb_on', 'Stopped'), 'queued': ('schedule', 'Waiting'),
-    'running': ('progress_activity', 'Running'),
+    'running': ('progress_activity', 'Running'), 'waiting': ('hourglass_top', 'Waiting for an answer'),
 }
 
 
@@ -37,7 +38,7 @@ def _detail(run):
     connections = {c.id: c for c in Connection.objects.all()}
     graph = nodes.upgrade(run.steps)
     by_uid = {step['uid']: step for step in graph}
-    waiting = run.status in (Run.QUEUED, Run.RUNNING)
+    waiting = run.status in (Run.QUEUED, Run.RUNNING, Run.WAITING)
     steps, last, seen, in_loop = [], None, set(), False
     for position, result in enumerate(run.step_results.all()[:400]):
         step = by_uid.get(result.uid, {})
@@ -45,7 +46,7 @@ def _detail(run):
         note = result.note
         if result.status == RunStep.OK and position > 0:
             note = f'{definition["kind"]} · {took(result.duration_ms)}'
-            if step.get('node') in nodes.BRANCHING:
+            if step.get('node') in nodes.BRANCHING or nodes.branching(step):
                 note = f'Went out of {result.note}'
             elif result.error:          # it didn't work, and was set to carry on from its Error output
                 note = result.note
@@ -54,7 +55,7 @@ def _detail(run):
         depth = result.iteration.count('.') + 1 if result.iteration else 0
         steps.append({'title': result.title, 'tile': definition['tile'], 'first': position == 0, 'status': result.status,
                       'note': note, 'error': result.error, 'sent': _pretty(result.sent), 'output': _pretty(result.output),
-                      'depth': depth, 'item': result.iteration.split('.')[-1] if result.iteration else ''})
+                      'depth': depth, 'parked': result.status == RunStep.WAITING, 'item': result.iteration.split('.')[-1] if result.iteration else ''})
         last, seen = (step, result), seen | {result.uid}
         in_loop = in_loop or bool(result.iteration)
     # What would have come next: follow the wiring on from where the run stopped, as far as
@@ -66,7 +67,7 @@ def _detail(run):
         if last[1].status == RunStep.OK:
             port = nodes.port_taken(last[0], last[1].output)
             step = by_uid.get((last[0].get('next') or {}).get(port))
-        elif last[0].get('node') not in nodes.BRANCHING:
+        elif last[0].get('node') not in nodes.BRANCHING and not nodes.branching(last[0]):
             step = by_uid.get((last[0].get('next') or {}).get('main'))
     elif graph and not steps:
         step = graph[0]
@@ -75,7 +76,7 @@ def _detail(run):
         definition = nodes.describe(step, connections)
         steps.append({'title': definition['title'], 'tile': definition['tile'], 'first': False,
                       'status': 'waiting' if waiting else 'skipped', 'note': 'Waiting' if waiting else 'Skipped'})
-        step = None if step.get('node') in nodes.BRANCHING else by_uid.get((step.get('next') or {}).get('main'))
+        step = None if step.get('node') in nodes.BRANCHING or nodes.branching(step) else by_uid.get((step.get('next') or {}).get('main'))
     failed = by_uid.get(run.failed_uid) if run.failed_uid else None
     return {'run': run, 'steps': steps, 'icon': LOOK[run.status][0], 'label': LOOK[run.status][1],
             'took': took(run.duration_ms),

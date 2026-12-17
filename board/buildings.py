@@ -18,7 +18,7 @@ from . import crypto
 USER_AGENT = 'Switchboard/1.0'
 
 # Buildings whose logo ships with Switchboard, for when the manifest doesn't bring one.
-BUNDLED = ('town-hall', 'pavilion')
+BUNDLED = ('town-hall', 'pavilion', 'post-office')
 ICON_TYPES = ('image/svg+xml', 'image/png', 'image/webp', 'image/jpeg')
 ICON_LIMIT = 200_000
 

@@ -20,6 +20,11 @@ Free, open source and self-hosted, like the rest of the village.
   people a lookup found, then the workflow carries on). Each of those ways out is an output you wire to whatever should happen next,
   and two wires can lead to the same step. **Stop with an error** ends a run as failed with
   your message.
+- **Conversations**: with Post Office connected, a workflow can start from a Telegram command
+  and talk back in the chat: reply, **send buttons and wait for a choice** (each button is an
+  output on the canvas, and "No answer" is one too), or **ask a question and wait for the
+  answer**. A run that is waiting shows as "Waiting for an answer" in Runs and carries on by
+  itself when the person answers.
 - **Helper steps**: *Data* steps convert a value (to a number, a whole number, text, or yes/no),
   calculate, change text, and **Set fields** (make new fields from earlier ones). *Date and
   time* steps change a date (add or take away minutes to years), format it, and count the time
@@ -52,7 +57,7 @@ python -m venv .venv
 ```
 
 Open http://127.0.0.1:8000/. The first visit asks for your organization's name and makes the
-first login. Then go to **Buildings** and type the address of your Town Hall or Pavilion.
+first login. Then go to **Buildings** and type the address of your Town Hall, Pavilion or Post Office.
 
 ```sh
 .venv/bin/python manage.py test          # the test suite (buildings are faked)

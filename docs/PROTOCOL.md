@@ -428,7 +428,32 @@ Recipes use: `staff.find` (`email` → `found`, `staff_id`), `staff.ensure` (`na
 is the card type's name** on Pavilion's Staff cards page, so use one label for everyone),
 `shift.add` (`staff_id`, `starts_at`, `ends_at`; a shift can't run past midnight).
 
-## 6. Notes from the first two buildings
+### Post Office (`post-office`): 8 events, 14 actions
+
+Post Office sends the email, Telegram and push messages, and owns the Telegram bots. It is the
+first building to use targeted events, actions that branch and actions that wait.
+
+- **Telegram commands**: `telegram.command` ("Telegram command received", `targeted`): in Post
+  Office's Commands screen each command is passed to one workflow, chosen from the list it reads
+  from Switchboard. It gives `command`, `text`, `arguments`, `conversation`, `bot`, `connected`
+  and the person. The workflow answers in the chat with `telegram.reply`, `telegram.menu`
+  ("Send buttons and wait for a choice": one output per button, plus `timeout`) and
+  `telegram.question` ("Ask a question and wait for the answer": gives `answer`). All three take
+  `conversation` (filled from the trigger), `text` and `replace` (the `message_id` of an earlier
+  step, to change that message instead of sending another), and give `message_id`. A
+  conversation stays open for 24 hours after the command or the last answer.
+- **Messages**: `email.send` (a subject and text, no template), `message.send_template` (one of
+  Post Office's templates, with its variables as `name = value` lines), `notification.send`
+  (Telegram, email or both, to one person), all by email address.
+- **Lists**: `campaign.send` (a newsletter from a template to lists), `notification.send_list`,
+  `list.members` (a list to loop over), `list.add` (a newsletter list needs the words the person
+  agreed to), `list.remove`.
+- **People**: `person.find`, `person.ensure`, `person.unsubscribe`.
+- **Events**: Telegram connected and disconnected, someone joined or left a list
+  (`person.subscribed`, `person.unsubscribed`), `email.bounced`, `message.failed`,
+  `campaign.sent`.
+
+## 6. Notes from the first buildings
 
 - A building that is being asked too fast answers `503` with `Retry-After`, not `429`,
   because Switchboard retries 5xx and never 4xx.
@@ -440,3 +465,8 @@ is the card type's name** on Pavilion's Staff cards page, so use one label for e
   minute and says why in its run log.
 - Dates without a time are text `YYYY-MM-DD` and times of day `HH:MM`: there is no type for
   them yet.
+- The address in `X-Switchboard-Resume` and the `/workflows` address both start with the
+  `webhook_url` the building got when it connected, so a building can (and Post Office does)
+  refuse a resume address that doesn't.
+- A wait the building has given up on (the person started something else) is not reported:
+  Switchboard's own timeout ends it.

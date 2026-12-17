@@ -83,6 +83,7 @@ def building_callback(request):
             connection.delete()
         messages.error(request, f"{connection.name} didn't finish connecting: {error}")
         return redirect('buildings')
+    connection.webhook_url = webhook
     connection.save()
     messages.success(request, f'{connection.name} is connected. Its events and actions are in the builder now.')
     return redirect('buildings')

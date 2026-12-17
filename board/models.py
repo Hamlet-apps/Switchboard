@@ -98,6 +98,9 @@ class Connection(models.Model):
     webhook_secret_enc = models.TextField(blank=True, default='')
     remote_id = models.CharField(max_length=80, blank=True, default='')
     hook_token = models.CharField(max_length=64, unique=True, default=new_token)
+    # The address the building was given for its events when it connected. Answers to waiting
+    # steps and the workflow list sit under it, so they are built from this, not from today's host.
+    webhook_url = models.CharField(max_length=400, blank=True, default='')
     state = models.CharField(max_length=64, blank=True, default='')
     status = models.CharField(max_length=12, default=PENDING)
     last_error = models.CharField(max_length=300, blank=True, default='')

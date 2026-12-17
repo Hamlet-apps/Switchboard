@@ -253,8 +253,8 @@ class _Halt(Exception):
 
 def resume_url(connection, token):
     """Where a building answers a step that waits for a person (PROTOCOL.md, "Actions that wait")."""
-    base = Settings.load().public_url.rstrip('/')
-    return f'{base}/hooks/building/{connection.hook_token}/resume/{token}'
+    hook = connection.webhook_url or f"{Settings.load().public_url.rstrip('/')}/hooks/building/{connection.hook_token}"
+    return f'{hook}/resume/{token}'
 
 
 def execute(run):

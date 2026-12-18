@@ -1,7 +1,8 @@
 """Switchboard settings.
 
-Development by default (SQLite, DEBUG on). `ENVIRONMENT=production` turns DEBUG off and
-requires SECRET_KEY; see .env.example for everything that can be set.
+Development by default (SQLite, DEBUG on). `ENVIRONMENT=production` turns DEBUG off, sends
+plain http to https, and requires SECRET_KEY, DATABASE_URL and ALLOWED_HOSTS; see .env.example
+for everything that can be set.
 """
 import os
 import sys
@@ -36,7 +37,12 @@ if not SECRET_KEY:
         raise RuntimeError('Set SECRET_KEY: Switchboard also encrypts stored keys with it.')
     SECRET_KEY = 'dev-only-switchboard-key-not-for-production'
 
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h.strip()] or ['*']
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h.strip()]
+if not ALLOWED_HOSTS:
+    if PRODUCTION:
+        # Links in alerts and the addresses handed to buildings come from the host people use.
+        raise RuntimeError('Set ALLOWED_HOSTS to the host names Switchboard answers to, e.g. switchboard.example.org')
+    ALLOWED_HOSTS = ['*']
 CSRF_TRUSTED_ORIGINS = [f'https://{h}' for h in ALLOWED_HOSTS if h != '*']
 # Behind the host's proxy the callback and webhook addresses we hand out must say https.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
@@ -85,6 +91,11 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'switchboard.wsgi.application'
 
+if PRODUCTION and not os.environ.get('DATABASE_URL'):
+    # A host's disk is often wiped on every deploy, and every workflow and key with it.
+    raise RuntimeError('Set DATABASE_URL to a Postgres connection string. '
+                       'To keep SQLite on purpose, set it to sqlite:////a/path/on/a/disk/that/lasts.sqlite3')
+
 DATABASES = {
     'default': dj_database_url.config(
         default=f'sqlite:///{BASE_DIR / "db.sqlite3"}', conn_max_age=60,
@@ -127,6 +138,16 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 if PRODUCTION:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    # Off only when the proxy in front doesn't say X-Forwarded-Proto (every page would redirect to itself).
+    SECURE_SSL_REDIRECT = os.environ.get('HTTPS_REDIRECT', 'on').lower() != 'off'
+    # The host's health check calls over plain http from inside its network.
+    SECURE_REDIRECT_EXEMPT = [r'^healthz$']
+    # Browsers remember to use https this long. Short by default; raise it once https is settled.
+    SECURE_HSTS_SECONDS = int(os.environ.get('HSTS_SECONDS', '3600'))
+
+# Wrong passwords allowed per username before sign-in pauses for it, and how long it pauses (seconds).
+SIGN_IN_TRIES = 10
+SIGN_IN_PAUSE = 15 * 60
 
 # --- Switchboard -------------------------------------------------------------------------
 # Seconds to wait before the 2nd, 3rd… try of a step that hit a network error or a 5xx.
@@ -149,6 +170,12 @@ if TESTING:
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
-    'handlers': {'console': {'class': 'logging.StreamHandler'}},
-    'loggers': {'board': {'handlers': ['console'], 'level': 'INFO'}},
+    'formatters': {'plain': {'format': '{levelname} {name}: {message}', 'style': '{'}},
+    'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+    'loggers': {
+        'board': {'handlers': ['console'], 'level': 'INFO'},
+        # Django's own default prints only while DEBUG is on and otherwise emails ADMINS (we have
+        # none), which would leave a server error with no trace. Page errors go to the log instead.
+        'django': {'handlers': ['console'], 'level': 'ERROR' if TESTING else 'INFO'},
+    },
 }

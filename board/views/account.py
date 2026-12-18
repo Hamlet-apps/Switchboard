@@ -1,7 +1,10 @@
+import hashlib
 import zoneinfo
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.core.cache import cache
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -52,22 +55,40 @@ def setup(request):
     return render(request, 'board/setup.html', {'values': values, 'error': error, 'host': request.get_host()})
 
 
+def _tries_key(username):
+    """Where wrong passwords for a username are counted. Counted for names nobody has too,
+    so the pause says nothing about which usernames exist."""
+    return 'sign-in-tries:' + hashlib.sha256(username.lower().encode()).hexdigest()
+
+
 def login_view(request):
     if request.user.is_authenticated:
         return redirect(_next(request))
-    error, username = '', ''
+    error, username, status = '', '', 200
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
-        user = authenticate(request, username=username, password=request.POST.get('password', ''))
-        if user is not None:
-            login(request, user)
-            remember_address(request)
-            return redirect(_next(request))
-        error = "That username and password don't match."
+        key = _tries_key(username)
+        if cache.get(key, 0) >= settings.SIGN_IN_TRIES:
+            minutes = max(settings.SIGN_IN_PAUSE // 60, 1)
+            error, status = (f'Too many wrong passwords for this username. Wait {minutes} minutes, then try again.', 429)
+        else:
+            user = authenticate(request, username=username, password=request.POST.get('password', ''))
+            if user is not None:
+                cache.delete(key)
+                login(request, user)
+                remember_address(request)
+                return redirect(_next(request))
+            # The pause runs from the first wrong password, not the last one.
+            cache.add(key, 0, settings.SIGN_IN_PAUSE)
+            try:
+                cache.incr(key)
+            except ValueError:      # it ran out between the two lines: start again
+                cache.set(key, 1, settings.SIGN_IN_PAUSE)
+            error = "That username and password don't match."
     return render(request, 'board/login.html', {
         'error': error, 'username': username, 'next': request.GET.get('next', ''),
         'host': request.get_host(), 'org': Settings.load(),
-    })
+    }, status=status)
 
 
 @require_POST

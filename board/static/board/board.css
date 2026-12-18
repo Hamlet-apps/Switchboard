@@ -122,10 +122,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .empty { padding: 40px 24px; border-radius: 16px; border: 1.5px dashed var(--line-3); text-align: center; color: var(--ink-3); font-size: 14px; line-height: 1.6; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .empty .ms { font-size: 36px; color: var(--mute); }
 .empty strong { font-family: var(--display); font-size: 18px; color: var(--ink); }
+/* The sunset from the sign-in screen (.gate-sun, .gate-bars, .gate-ground), in the page's own lilacs: it sits in
+   the bottom right corner of the window, behind the page, so cards pass over it. */
+.dusk { position: fixed; right: 0; bottom: 0; z-index: -1; width: 620px; height: 440px; overflow: hidden; pointer-events: none; }
+.dusk-sun, .dusk-bars, .dusk-ground { position: absolute; display: block; }
+.dusk-sun { right: -70px; bottom: -56px; width: 400px; height: 400px; border-radius: 50%; background: linear-gradient(180deg, var(--line) 0%, var(--line-3) 55%, var(--lilac) 100%); }
+.dusk-bars { right: -70px; bottom: -56px; width: 400px; height: 200px; background: repeating-linear-gradient(180deg, transparent 0 16px, var(--bg) 16px 23px); }
+.dusk-ground { left: 0; right: 0; bottom: 0; height: 64px; background: var(--bg); }
+.dusk-ground::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--lilac) 45%); }
 /* Narrow screens: the rail is a row along the top, pages only */
 @media (max-width: 960px) {
   .rail { flex: 1 1 100%; width: auto; height: auto; position: static; flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 22px; }
-  .rail-blob, .rail-brand-text, .rail-me, .rail-tool-text { display: none; }
+  .rail-blob, .rail-brand-text, .rail-me, .rail-tool-text, .dusk { display: none; }
   .rail-brand { padding: 0; }
   .rail-nav { flex-direction: row; margin: 0; flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; }
   .rail-head { flex-direction: column; justify-content: center; gap: 5px; min-width: 60px; height: 56px; padding: 0 8px; font-size: 11px; font-weight: 600; }

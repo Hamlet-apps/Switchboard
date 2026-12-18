@@ -1143,6 +1143,15 @@ class PageTests(Base):
         self.assertEqual(html.count('aria-current="page"'), 1)
         self.assertIn(f'href="{reverse("runs")}" class="rail-head" aria-current="page"', html)
 
+    def test_the_sign_in_sunset_sits_quietly_behind_every_page(self):
+        for name in ('workflows', 'runs', 'buildings', 'settings'):
+            html = self.client.get(reverse(name)).content.decode()
+            self.assertEqual(html.count('<div class="dusk" aria-hidden="true">'), 1, name)
+        self.client.logout()
+        html = self.client.get(reverse('login')).content.decode()
+        self.assertIn('gate-sun', html)             # the sign-in screen keeps the one in colour
+        self.assertNotIn('class="dusk"', html)
+
     def test_pages_need_sign_in(self):
         self.client.logout()
         for name in ('workflows', 'runs', 'buildings', 'settings'):

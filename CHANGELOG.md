@@ -2,6 +2,23 @@
 
 Release Please adds each new release at the top of this file, from the `feat:` and `fix:` commits since the last one.
 
+## [0.4.0](https://github.com/Hamlet-apps/Switchboard/compare/v0.3.1...v0.4.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deploy:** in production, set DATABASE_URL (Postgres, or sqlite:////path/on/a/lasting/disk.sqlite3 to keep SQLite) and ALLOWED_HOSTS (e.g. switchboard.example.org) before upgrading, or Switchboard won't start. If your proxy doesn't send X-Forwarded-Proto, set HTTPS_REDIRECT=off.
+
+### Features
+
+* **shell:** the sign-in sunset now sits quietly in the corner of every page ([6963940](https://github.com/Hamlet-apps/Switchboard/commit/6963940619bab75161662c5706df458bd00d34d0))
+
+
+### Bug Fixes
+
+* **deploy:** production needs a lasting database and its host names, sends http to https, and logs server errors ([12e5249](https://github.com/Hamlet-apps/Switchboard/commit/12e5249a247da1995f2a833d98251121c3c53664))
+* **sign-in:** sign-in pauses for 15 minutes after 10 wrong passwords for one username ([acb1474](https://github.com/Hamlet-apps/Switchboard/commit/acb1474951c5a3459d7b791f2bb724909d0ebae1))
+
 ## [0.3.1](https://github.com/Hamlet-apps/Switchboard/compare/v0.3.0...v0.3.1) (2026-12-18)
 
 

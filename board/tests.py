@@ -1131,6 +1131,18 @@ class PageTests(Base):
         with self.settings(DEBUG=False):
             self.assertNotIn('?v=', asset('board/board.css'))     # hashed names do that in production
 
+    def test_the_rail_names_the_organisation_the_pages_and_who_is_signed_in(self):
+        org = Settings.load()
+        org.org_name = 'Holy Eucharist'
+        org.save()
+        html = self.client.get(reverse('runs')).content.decode()
+        for text in ('<span class="rail-org">Holy Eucharist</span>', '<span class="rail-sub">Switchboard</span>',
+                     '<span class="rail-me-name">andrew</span>', f'action="{reverse("logout")}" class="rail-foot"'):
+            self.assertIn(text, html)
+        self.assertEqual(html.count('class="rail-head"'), 4)        # Workflows, Runs, Buildings, Settings
+        self.assertEqual(html.count('aria-current="page"'), 1)
+        self.assertIn(f'href="{reverse("runs")}" class="rail-head" aria-current="page"', html)
+
     def test_pages_need_sign_in(self):
         self.client.logout()
         for name in ('workflows', 'runs', 'buildings', 'settings'):

@@ -80,21 +80,35 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 /* Shell: floating rail + page */
 .shell { min-height: 100vh; padding: 16px; gap: 16px; display: flex; flex-wrap: wrap; align-items: stretch; }
-.rail { flex: 0 0 92px; display: flex; flex-direction: column; align-items: center; gap: 6px; background: var(--night); border-radius: 26px; padding: 18px 0; box-shadow: 0 1px 2px rgba(27,16,48,.1), 0 10px 30px rgba(27,16,48,.32); position: sticky; top: 16px; height: calc(100vh - 32px); }
-.rail .mark { width: 48px; height: 48px; margin-bottom: 14px; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
-.rail-nav, .rail-foot { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-.rail-foot { margin-top: auto; }
-.rail-item { width: 64px; height: 62px; border-radius: 18px; background: transparent; border: 0; color: #fff; text-decoration: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; font-size: 11px; font-weight: 600; transition: background-color .2s, transform .14s; }
-.rail-item .ms { font-size: 22px; color: var(--lilac); }
-.rail-item:hover { background: rgba(255,255,255,.12); color: #fff; }
-.rail-item:active { transform: scale(.97); }
-.rail-item[aria-current] { background: rgba(255,255,255,.16); }
-.rail-item[aria-current] .ms { color: var(--pink); }
-.rail a:focus-visible, .rail button:focus-visible, .rail summary:focus-visible { outline-color: var(--pink); }
-.me { position: relative; margin-top: 6px; }
-.me summary { list-style: none; width: 40px; height: 40px; border-radius: 999px; background: #fff; color: var(--ink); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; cursor: pointer; }
-.me summary::-webkit-details-marker { display: none; }
-.me-menu { position: absolute; left: 52px; bottom: 0; z-index: 30; min-width: 200px; background: #fff; border: 1px solid var(--line-2); border-radius: 14px; box-shadow: var(--shadow-lift); padding: 12px; display: flex; flex-direction: column; gap: 10px; color: var(--ink); font-size: 13px; }
+/* The rail is the Hamlet admin rail (Pavilion's AdminRail, Town Hall's console rail) in Switchboard's colours:
+   a floating night-violet card with the organisation on top, the pages, then who is signed in and the way out. */
+.rail { --rail-ink: #b9abd1; position: sticky; top: 16px; align-self: flex-start; flex: 0 0 288px; width: 288px; height: calc(100dvh - 32px); display: flex; flex-direction: column; padding: 24px 18px 18px; border-radius: 28px; background: var(--night); color: #fff; box-shadow: 0 1px 2px rgba(27,16,48,.1), 0 10px 30px rgba(27,16,48,.32); overflow: hidden; }
+.rail a:focus-visible, .rail button:focus-visible { outline-color: var(--pink); }
+.rail-blob { position: absolute; right: -130px; bottom: -140px; fill: var(--night-line); opacity: .7; pointer-events: none; animation: raildrift 10s ease-in-out infinite; }
+@keyframes raildrift { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-14px, -18px); } }
+.rail-brand { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 6px; flex: none; color: #fff; text-decoration: none; }
+.rail-brand:hover { color: #fff; }
+.rail-logo { width: 44px; height: 44px; border-radius: 16px; }
+.rail-brand-text { min-width: 0; display: flex; flex-direction: column; }
+.rail-org { font-family: var(--display); font-weight: 700; font-size: 22px; line-height: 26px; letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.rail-sub { font-size: 13px; font-weight: 600; color: var(--rail-ink); }
+.rail-nav { position: relative; margin: 22px 0 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.rail-head { height: 48px; padding: 0 14px; border-radius: 16px; display: flex; align-items: center; gap: 12px; flex: none; color: var(--lilac); text-decoration: none; font-size: 15px; font-weight: 700; transition: background-color .2s, color .2s, transform .14s; }
+.rail-head .ms { font-size: 22px; }
+.rail-head:hover { background: rgba(255,255,255,.08); color: #fff; }
+.rail-head:active { transform: scale(.97); }
+.rail-head[aria-current] { background: rgba(255,255,255,.14); color: #fff; }
+.rail-head[aria-current] .ms { color: var(--pink); font-variation-settings: 'FILL' 1; }
+.rail-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-me { position: relative; flex: none; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 20px; background: rgba(255,255,255,.08); }
+.rail-avatar { width: 42px; height: 42px; border-radius: 999px; background: var(--pink); color: var(--night); display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 700; flex: none; }
+.rail-me-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rail-me-name { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-me-role { font-size: 12px; font-weight: 600; color: var(--rail-ink); }
+.rail-foot { position: relative; flex: none; display: flex; gap: 8px; margin: 8px 0 0; }
+.rail-tool { flex: 1; height: 48px; border-radius: 18px; border: 0; background: rgba(255,255,255,.1); color: #fff; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; transition: background-color .2s, transform .14s; }
+.rail-tool:hover { background: rgba(255,255,255,.16); }
+.rail-tool:active { transform: scale(.97); }
 .page { flex: 999 1 640px; min-width: 0; padding: 16px 8px 32px; display: flex; flex-direction: column; gap: 28px; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .page-head .titles { display: flex; flex-direction: column; gap: 4px; margin-right: auto; }
@@ -108,11 +122,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .empty { padding: 40px 24px; border-radius: 16px; border: 1.5px dashed var(--line-3); text-align: center; color: var(--ink-3); font-size: 14px; line-height: 1.6; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .empty .ms { font-size: 36px; color: var(--mute); }
 .empty strong { font-family: var(--display); font-size: 18px; color: var(--ink); }
+/* Narrow screens: the rail is a row along the top, pages only */
+@media (max-width: 960px) {
+  .rail { flex: 1 1 100%; width: auto; height: auto; position: static; flex-direction: row; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 22px; }
+  .rail-blob, .rail-brand-text, .rail-me, .rail-tool-text { display: none; }
+  .rail-brand { padding: 0; }
+  .rail-nav { flex-direction: row; margin: 0; flex: 1 1 auto; overflow-x: auto; overflow-y: hidden; }
+  .rail-head { flex-direction: column; justify-content: center; gap: 5px; min-width: 60px; height: 56px; padding: 0 8px; font-size: 11px; font-weight: 600; }
+  .rail-label { flex: none; max-width: 100%; }
+  .rail-foot { margin: 0; }
+  .rail-tool { flex: none; width: 44px; height: 44px; border-radius: 16px; }
+}
 @media (max-width: 760px) {
-  .rail { flex: 1 1 100%; flex-direction: row; justify-content: space-between; padding: 10px 12px; position: static; height: auto; }
-  .rail .mark { margin: 0; }
-  .rail-nav { flex-direction: row; overflow-x: auto; }
-  .rail-foot { display: none; }
   .page { padding: 8px 0 24px; }
 }
 

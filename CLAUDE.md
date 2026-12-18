@@ -7,7 +7,9 @@ templates, plain CSS, vanilla JS only in the builder. No build step.
 The design is the Claude Design canvas "Switchboard — app design"
 (<https://claude.ai/artifact/8QY7BF3moND9eE7Xtf7qpz>): sign in, workflows, runs, the builder
 with its trigger picker and node editor. Treat the artboards as the visual spec. Buildings
-and Settings have no artboard and follow the same look. The product spec is the doc
+and Settings have no artboard and follow the same look. The rail is the exception: it is the Hamlet
+admin rail shared with Pavilion and Town Hall (organisation on top, pages, who is signed in, Sign out), in
+Switchboard's colours, not the narrow icon rail the artboards show. The product spec is the doc
 "Switchboard — Hamlet workflow builder (spec)".
 
 ## Commands

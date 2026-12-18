@@ -2,9 +2,15 @@ import datetime
 import hashlib
 import hmac
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import zoneinfo
+from pathlib import Path
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -1111,6 +1117,61 @@ class ConnectTests(Base):
         workflow.refresh_from_db()
         self.assertFalse(workflow.enabled)
         self.assertIn('disconnected', ' '.join(nodes.problems(workflow.steps, {self.th.id: self.th})))
+
+
+PRODUCTION_PROBE = """
+import json, logging, django
+django.setup()
+from django.conf import settings
+from django.core.management import call_command
+from django.test import Client
+call_command('migrate', verbosity=0)
+django_handlers = logging.getLogger('django').handlers
+print(json.dumps({
+    'redirect': settings.SECURE_SSL_REDIRECT, 'hsts': settings.SECURE_HSTS_SECONDS,
+    'errors_logged': any(isinstance(h, logging.StreamHandler) and not h.filters for h in django_handlers),
+    'healthz': Client().get('/healthz').status_code, 'login': Client().get('/login/').status_code,
+}))
+"""
+
+
+class ProductionSettingsTests(TestCase):
+    """ENVIRONMENT=production, in a process of its own: settings are read once, at start."""
+
+    def production(self, **env):
+        folder = tempfile.mkdtemp()
+        base = {k: v for k, v in os.environ.items()
+                if k not in ('DATABASE_URL', 'ALLOWED_HOSTS', 'SECRET_KEY', 'HTTPS_REDIRECT', 'HSTS_SECONDS')}
+        base.update({'ENVIRONMENT': 'production', 'SECRET_KEY': 'probe-key', 'ALLOWED_HOSTS': 'testserver',
+                     'DATABASE_URL': f'sqlite:///{folder}/probe.sqlite3', 'SWITCHBOARD_WORKER': 'off',
+                     'DJANGO_SETTINGS_MODULE': 'switchboard.settings'})
+        base.update(env)
+        base = {k: v for k, v in base.items() if v is not None}
+        return subprocess.run([sys.executable, '-c', PRODUCTION_PROBE], env=base, capture_output=True, text=True,
+                              cwd=Path(settings.BASE_DIR), timeout=60)
+
+    def test_it_will_not_start_on_a_database_that_is_wiped_with_each_deploy(self):
+        done = self.production(DATABASE_URL=None)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Set DATABASE_URL', done.stderr)
+
+    def test_it_will_not_start_without_its_host_names(self):
+        done = self.production(ALLOWED_HOSTS=None)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Set ALLOWED_HOSTS', done.stderr)
+
+    def test_https_is_enforced_except_for_the_health_check_and_errors_reach_the_log(self):
+        done = self.production()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        probe = json.loads(done.stdout)
+        self.assertEqual(probe, {'redirect': True, 'hsts': 3600, 'errors_logged': True, 'healthz': 200, 'login': 301})
+
+    def test_https_redirect_can_be_switched_off_for_a_proxy_that_does_not_say_https(self):
+        done = self.production(HTTPS_REDIRECT='off', HSTS_SECONDS='0')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        probe = json.loads(done.stdout)
+        # Served over plain http: no 301 to https, just the empty database's way to first-time setup.
+        self.assertEqual((probe['redirect'], probe['hsts'], probe['login']), (False, 0, 302))
 
 
 class PageTests(Base):

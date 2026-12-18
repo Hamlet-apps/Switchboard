@@ -71,11 +71,16 @@ first login. Then go to **Buildings** and type the address of your Town Hall, Pa
 
 | Variable | What it does |
 | --- | --- |
-| `ENVIRONMENT=production` | Turns DEBUG off and makes `SECRET_KEY` required |
+| `ENVIRONMENT=production` | Turns DEBUG off, sends plain http to https, and makes `SECRET_KEY`, `DATABASE_URL` and `ALLOWED_HOSTS` required |
 | `SECRET_KEY` | Long random text. It also encrypts the building keys and secrets Switchboard stores, so changing it means reconnecting buildings and re-entering secrets |
-| `DATABASE_URL` | Postgres connection string. Without it, SQLite next to `manage.py` |
+| `DATABASE_URL` | Postgres connection string. Required in production: a host's disk is often wiped on every deploy. To keep SQLite on purpose, give it a path on a disk that lasts (`sqlite:////data/switchboard.sqlite3`) |
 | `ALLOWED_HOSTS` | Comma-separated host names, e.g. `switchboard.example.org` |
+| `HTTPS_REDIRECT` | `off` only if the proxy in front doesn't send `X-Forwarded-Proto`. `/healthz` is never redirected |
+| `HSTS_SECONDS` | How long browsers remember to use https (default 3600). Raise it once https is settled |
 | `SWITCHBOARD_WORKER` | `off` if you run `manage.py runworker` as its own process. By default each web process runs workflows on a background thread |
+
+Python is pinned in `.python-version`. Server errors and the worker's problems are written to the
+process output.
 
 Buildings must be able to reach Switchboard (they POST events to it) and Switchboard must be
 able to reach them, so both need addresses the other can open.

@@ -2,6 +2,14 @@
 
 Release Please adds each new release at the top of this file, from the `feat:` and `fix:` commits since the last one.
 
+## [0.3.1](https://github.com/Hamlet-apps/Switchboard/compare/v0.3.0...v0.3.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **shell:** the side rail now looks like Pavilion's and Town Hall's ([09a1bcc](https://github.com/Hamlet-apps/Switchboard/commit/09a1bcc77aef0fa865015a1ae8db52fa1ac8db8a))
+* **shell:** the side rail now looks like Pavilion's and Town Hall's ([ee3bd3c](https://github.com/Hamlet-apps/Switchboard/commit/ee3bd3c5eb58fb87c0e5118bf225e7e7fe2b6c3a))
+
 ## [0.3.0](https://github.com/Hamlet-apps/Switchboard/compare/v0.2.0...v0.3.0) (2026-12-17)
 
 

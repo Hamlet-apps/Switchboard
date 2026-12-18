@@ -29,13 +29,13 @@
   });
   // Pop-over menus close when you click elsewhere or press Escape.
   document.addEventListener('click', function (event) {
-    Array.prototype.forEach.call(document.querySelectorAll('details.menu[open], details.me[open]'), function (menu) {
+    Array.prototype.forEach.call(document.querySelectorAll('details.menu[open]'), function (menu) {
       if (!menu.contains(event.target)) menu.removeAttribute('open');
     });
   });
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
-    Array.prototype.forEach.call(document.querySelectorAll('details.menu[open], details.me[open]'), function (menu) { menu.removeAttribute('open'); });
+    Array.prototype.forEach.call(document.querySelectorAll('details.menu[open]'), function (menu) { menu.removeAttribute('open'); });
   });
   // Whole run rows are clickable.
   document.addEventListener('click', function (event) {

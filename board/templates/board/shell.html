@@ -1,24 +1,33 @@
 {% extends 'board/base.html' %}
 {% block body %}
 <div class="shell">
-  <nav class="rail" aria-label="Switchboard">
-    <a href="{% url 'workflows' %}" class="mark" aria-label="Switchboard home">{% include 'board/_mark.html' %}</a>
-    <div class="rail-nav">
-      <a href="{% url 'workflows' %}" class="rail-item"{% if nav == 'workflows' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">account_tree</span>Workflows</a>
-      <a href="{% url 'runs' %}" class="rail-item"{% if nav == 'runs' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">history</span>Runs</a>
-      <a href="{% url 'buildings' %}" class="rail-item"{% if nav == 'buildings' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">power</span>Buildings</a>
+  {# The Hamlet admin rail, as in Pavilion and Town Hall: organisation on top, the pages, then who is signed in and the way out. #}
+  <aside class="rail" aria-label="Switchboard">
+    <svg class="rail-blob" aria-hidden="true" width="320" height="320" viewBox="0 0 320 320"><circle cx="160" cy="160" r="160"></circle></svg>
+    <a href="{% url 'workflows' %}" class="rail-brand" aria-label="Switchboard home">
+      <span class="mark rail-logo">{% include 'board/_mark.html' %}</span>
+      <span class="rail-brand-text">
+        {% if org.org_name %}<span class="rail-org">{{ org.org_name }}</span><span class="rail-sub">Switchboard</span>
+        {% else %}<span class="rail-org">Switchboard</span>{% endif %}
+      </span>
+    </a>
+    <nav class="rail-nav" aria-label="Pages">
+      <a href="{% url 'workflows' %}" class="rail-head"{% if nav == 'workflows' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">account_tree</span><span class="rail-label">Workflows</span></a>
+      <a href="{% url 'runs' %}" class="rail-head"{% if nav == 'runs' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">history</span><span class="rail-label">Runs</span></a>
+      <a href="{% url 'buildings' %}" class="rail-head"{% if nav == 'buildings' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">power</span><span class="rail-label">Buildings</span></a>
+      <a href="{% url 'settings' %}" class="rail-head"{% if nav == 'settings' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">tune</span><span class="rail-label">Settings</span></a>
+    </nav>
+    <div class="rail-me">
+      <span class="rail-avatar" aria-hidden="true">{{ me_initial }}</span>
+      <span class="rail-me-text">
+        <span class="rail-me-name">{{ me_name }}</span>
+        <span class="rail-me-role">Admin</span>
+      </span>
     </div>
-    <div class="rail-foot">
-      <a href="{% url 'settings' %}" class="rail-item"{% if nav == 'settings' %} aria-current="page"{% endif %}><span class="ms" aria-hidden="true">tune</span>Settings</a>
-      <details class="me">
-        <summary aria-label="Signed in as {{ me_name }}">{{ me_initial }}</summary>
-        <div class="me-menu">
-          <span>Signed in as <b>{{ me_name }}</b>{% if org.org_name %}<br>{{ org.org_name }}{% endif %}</span>
-          <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn small" type="submit"><span class="ms" aria-hidden="true">logout</span>Sign out</button></form>
-        </div>
-      </details>
-    </div>
-  </nav>
+    <form method="post" action="{% url 'logout' %}" class="rail-foot">{% csrf_token %}
+      <button class="rail-tool" type="submit" aria-label="Sign out"><span class="ms" aria-hidden="true">logout</span><span class="rail-tool-text">Sign out</span></button>
+    </form>
+  </aside>
   <main class="page">{% block page %}{% endblock %}</main>
 </div>
 {% endblock %}

@@ -145,6 +145,10 @@ if PRODUCTION:
     # Browsers remember to use https this long. Short by default; raise it once https is settled.
     SECURE_HSTS_SECONDS = int(os.environ.get('HSTS_SECONDS', '3600'))
 
+# Wrong passwords allowed per username before sign-in pauses for it, and how long it pauses (seconds).
+SIGN_IN_TRIES = 10
+SIGN_IN_PAUSE = 15 * 60
+
 # --- Switchboard -------------------------------------------------------------------------
 # Seconds to wait before the 2nd, 3rd… try of a step that hit a network error or a 5xx.
 STEP_RETRY_WAITS = [2, 8]

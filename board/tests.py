@@ -12,6 +12,7 @@ from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -1117,6 +1118,44 @@ class ConnectTests(Base):
         workflow.refresh_from_db()
         self.assertFalse(workflow.enabled)
         self.assertIn('disconnected', ' '.join(nodes.problems(workflow.steps, {self.th.id: self.th})))
+
+
+class SignInPauseTests(Base):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.client.logout()
+
+    def sign_in(self, username='andrew', password='nope'):
+        return self.client.post(reverse('login'), {'username': username, 'password': password})
+
+    def test_too_many_wrong_passwords_pause_that_username(self):
+        for _ in range(settings.SIGN_IN_TRIES):
+            self.assertContains(self.sign_in(), 'and password don&#x27;t match')
+        paused = self.sign_in(password='correct horse')     # even the right password waits
+        self.assertEqual(paused.status_code, 429)
+        self.assertContains(paused, 'Wait 15 minutes', status_code=429)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        get_user_model().objects.create_superuser('maria', password='another horse')
+        self.assertRedirects(self.sign_in('maria', 'another horse'), reverse('workflows'))   # others still can
+
+    def test_the_count_ignores_case_and_covers_names_nobody_has(self):
+        for _ in range(settings.SIGN_IN_TRIES):
+            self.sign_in('Nobody')
+        self.assertEqual(self.sign_in('nobody').status_code, 429)     # says nothing about who exists
+        for _ in range(settings.SIGN_IN_TRIES):
+            self.sign_in('ANDREW')
+        self.assertEqual(self.sign_in('andrew', 'correct horse').status_code, 429)
+
+    def test_signing_in_clears_the_count(self):
+        for _ in range(settings.SIGN_IN_TRIES - 1):
+            self.sign_in()
+        self.assertRedirects(self.sign_in(password='correct horse'), reverse('workflows'))
+        self.client.logout()
+        for _ in range(settings.SIGN_IN_TRIES - 1):
+            self.sign_in()
+        self.assertRedirects(self.sign_in(password='correct horse'), reverse('workflows'))
 
 
 PRODUCTION_PROBE = """

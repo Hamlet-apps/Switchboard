@@ -80,7 +80,8 @@ first login. Then go to **Buildings** and type the address of your Town Hall, Pa
 | `SWITCHBOARD_WORKER` | `off` if you run `manage.py runworker` as its own process. By default each web process runs workflows on a background thread |
 
 Python is pinned in `.python-version`. Server errors and the worker's problems are written to the
-process output.
+process output. After 10 wrong passwords for one username, sign-in pauses for that username for 15
+minutes.
 
 Buildings must be able to reach Switchboard (they POST events to it) and Switchboard must be
 able to reach them, so both need addresses the other can open.

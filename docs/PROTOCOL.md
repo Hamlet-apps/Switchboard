@@ -428,7 +428,7 @@ Recipes use: `staff.find` (`email` → `found`, `staff_id`), `staff.ensure` (`na
 is the card type's name** on Pavilion's Staff cards page, so use one label for everyone),
 `shift.add` (`staff_id`, `starts_at`, `ends_at`; a shift can't run past midnight).
 
-### Post Office (`post-office`): 8 events, 14 actions
+### Post Office (`post-office`): 9 events, 14 actions
 
 Post Office sends the email, Telegram and push messages, and owns the Telegram bots. It is the
 first building to use targeted events, actions that branch and actions that wait.
@@ -449,9 +449,15 @@ first building to use targeted events, actions that branch and actions that wait
   `list.members` (a list to loop over), `list.add` (a newsletter list needs the words the person
   agreed to), `list.remove`.
 - **People**: `person.find`, `person.ensure`, `person.unsubscribe`.
-- **Events**: Telegram connected and disconnected, someone joined or left a list
-  (`person.subscribed`, `person.unsubscribed`), `email.bounced`, `message.failed`,
+- **Events**: Telegram connected and disconnected, someone new signed up (`person.signed_up`:
+  once per new person, after they confirm their email if Post Office asks for that; gives
+  `lists`, `list_slugs` and `how`), someone joined or left a list (`person.subscribed`,
+  `person.unsubscribed`: once per list and channel), `email.bounced`, `message.failed`,
   `campaign.sent`.
+- **Attribution**: the person in every event, and `person.find`, carry `attributed_to`: the
+  `?attr=` of the signup link a new person used (any text; often the email of whoever shared
+  the link, so a workflow can look them up in another building and thank them). Empty when
+  there was none.
 
 ## 6. Notes from the first buildings
 

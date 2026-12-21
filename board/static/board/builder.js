@@ -864,6 +864,56 @@
     })(slot);
     return out.replace(/ /g, ' ');
   }
+  // What's inside {{ }} is coloured where it's typed: violet while Switchboard works it out,
+  // green when it works with the sample data, red when it doesn't (or a {{ is never closed).
+  // CSS highlights colour the text without touching the DOM, so the caret stays where it is.
+  var HIGHLIGHTS = window.CSS && CSS.highlights && window.Highlight ? {} : null;
+  if (HIGHLIGHTS) ['expr-wait', 'expr-ok', 'expr-bad'].forEach(function (name) {
+    HIGHLIGHTS[name] = new Highlight(); CSS.highlights.set(name, HIGHLIGHTS[name]);
+  });
+  function slotRanges(slot) {
+    // The slot as one string (a field chip counts as one character) and where each piece is.
+    var flat = '', pieces = [];
+    (function walk(node) {
+      Array.prototype.forEach.call(node.childNodes, function (child) {
+        if (child.nodeType === 3) { pieces.push({ node: child, at: flat.length, len: child.nodeValue.length }); flat += child.nodeValue; }
+        else if (child.nodeType === 1 && child.hasAttribute('data-token')) { pieces.push({ chip: child, at: flat.length, len: 1 }); flat += '\u0001'; }
+        else if (child.nodeType === 1) walk(child);
+      });
+    })(slot);
+    var place = function (range, i, end) {
+      for (var k = 0; k < pieces.length; k++) {
+        var p = pieces[k];
+        if (end ? i > p.at + p.len : i >= p.at + p.len) continue;
+        if (p.chip) { if (end) range.setEndAfter(p.chip); else range.setStartBefore(p.chip); }
+        else if (end) range.setEnd(p.node, i - p.at); else range.setStart(p.node, i - p.at);
+        return true;
+      }
+      return false;
+    };
+    var found = [], from = 0, open;
+    while ((open = flat.indexOf('{{', from)) >= 0) {
+      var close = flat.indexOf('}}', open + 2), unclosed = close < 0, stop = unclosed ? flat.length : close + 2;
+      var range = document.createRange();
+      if (place(range, open, false) && place(range, stop, true)) found.push({ range: range, unclosed: unclosed });
+      from = stop;
+    }
+    return found;
+  }
+  function highlightSlot(slot, state) {
+    if (!HIGHLIGHTS) return;
+    (slot.marks || []).forEach(function (m) { HIGHLIGHTS[m[0]]['delete'](m[1]); });
+    // Ranges left behind by an editor that was closed are dropped too.
+    Object.keys(HIGHLIGHTS).forEach(function (name) {
+      HIGHLIGHTS[name].forEach(function (r) { if (!document.body.contains(r.startContainer)) HIGHLIGHTS[name]['delete'](r); });
+    });
+    slot.marks = slotRanges(slot).map(function (f) {
+      var name = f.unclosed ? 'expr-bad' : 'expr-' + (state || 'wait');
+      HIGHLIGHTS[name].add(f.range);
+      return [name, f.range];
+    });
+  }
+
   function makeSlot(text, opts) {
     var slot = h('div', {
       class: 'slot' + (opts.multi ? ' multi' : ''), contenteditable: 'true', role: 'textbox', tabindex: '0',
@@ -876,10 +926,12 @@
     var showPreview = function () {
       var value = readSlot(slot), uid = editing;
       clearTimeout(timer);
+      highlightSlot(slot, slot.state);
       if (!hasExpression(value) || !uid) { preview.hidden = true; return; }
       timer = setTimeout(function () {
         post(data.urls.preview, { steps: wf.steps, uid: uid, value: value }).then(function (answer) {
           if (!document.body.contains(slot) || readSlot(slot) !== value) return;
+          slot.state = answer.ok ? 'ok' : 'bad'; highlightSlot(slot, slot.state);
           if (!preview.parentNode) slot.parentNode.insertBefore(preview, slot.nextSibling);
           preview.hidden = false; preview.textContent = '';
           preview.className = 'expr-preview' + (answer.ok ? '' : ' bad');

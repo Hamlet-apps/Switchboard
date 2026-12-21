@@ -531,6 +531,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .node-bar.listen { background: var(--pink); color: var(--night); }
 @media (prefers-reduced-motion: reduce) { .live-dot::after, .out-listen .pulse::after { animation: none; opacity: 0; } }
 /* expressions: the result under a setting, and the cheat sheet */
+/* What's inside {{ }} in a setting (builder.js, highlightSlot) */
+::highlight(expr-wait) { background-color: var(--soft-3); color: var(--ink-2); }
+::highlight(expr-ok) { background-color: var(--green-soft); color: var(--green); }
+::highlight(expr-bad) { background-color: var(--rose-soft); color: var(--rose-ink); }
 .expr-preview { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--green); font-family: var(--mono); word-break: break-word; }
 .expr-preview .ms { font-size: 16px; flex: none; } .expr-preview.bad { color: var(--rose-ink); }
 .expr-help { margin-top: 4px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--soft); font-size: 13px; color: var(--ink-2); }

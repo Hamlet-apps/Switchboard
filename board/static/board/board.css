@@ -473,10 +473,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gnode { position: absolute; width: 360px; }
 .gnode .node { width: 100%; touch-action: none; }
 .gnode .node p { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.gnode > .dup { position: absolute; top: -14px; right: 14px; width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-3); display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .12s; box-shadow: var(--shadow); z-index: 3; }
-.gnode > .dup .ms { font-size: 17px; }
-.gnode:hover > .dup, .gnode > .dup:focus-visible, .gnode:focus-within > .dup { opacity: 1; } .gnode > .dup:hover { color: var(--rose); border-color: var(--rose); }
-.canvas.wiring .gnode > .dup { visibility: hidden; }
+.gnode > .step-tools { position: absolute; top: -15px; right: 14px; display: flex; gap: 4px; opacity: 0; transition: opacity .12s; z-index: 3; }
+.gnode > .step-tools button { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink-3); display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow); }
+.gnode > .step-tools .ms { font-size: 17px; } .gnode > .step-tools button:hover { color: var(--rose); border-color: var(--rose); }
+.gnode:hover > .step-tools, .gnode:focus-within > .step-tools { opacity: 1; }
+.canvas.wiring .gnode > .step-tools { visibility: hidden; }
 .gnode.moving { z-index: 5; } .gnode.moving .node { cursor: grabbing; box-shadow: 0 0 0 4px rgba(255,79,139,.18), 0 18px 40px rgba(27,16,48,.22); }
 .gnode.target .node { border-color: var(--rose); box-shadow: 0 0 0 5px rgba(255,79,139,.25); }
 .gnode.loose .node { border-style: dashed; border-color: var(--lilac-2); }

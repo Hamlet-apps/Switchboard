@@ -86,6 +86,7 @@
   // ---------- the step graph ----------
   // Steps are a flat list. Each has `next`, a map from each of its outputs to the uid of the
   // step that output leads to, and `x`/`y`, where it sits on the canvas.
+  var MOD = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';   // the key that goes with C and V
   var W = 360;                 // a node's width, as in the stylesheet
   function ports(step) {
     if (step.node === 'if') return ['true', 'false'];
@@ -484,8 +485,11 @@
       var loose = !isTrigger && !wired[step.uid];
       var box = h('div', { class: 'gnode' + (loose ? ' loose' : ''), 'data-uid': step.uid, style: 'left: ' + step.x + 'px; top: ' + step.y + 'px' }, node);
       if (!isTrigger) box.appendChild(h('span', { class: 'port in', 'aria-hidden': 'true' }));
-      if (!isTrigger) box.appendChild(h('button', { type: 'button', class: 'dup', title: 'Duplicate', 'aria-label': 'Duplicate ' + def.title,
-        onclick: function () { duplicateStep(step); } }, icon('content_copy')));
+      box.appendChild(h('div', { class: 'step-tools' },
+        h('button', { type: 'button', title: 'Copy (' + MOD + '+C)', 'aria-label': 'Copy ' + def.title,
+          onclick: function () { copyStep(step); } }, icon('content_copy')),
+        isTrigger ? null : h('button', { type: 'button', title: 'Duplicate', 'aria-label': 'Duplicate ' + def.title,
+          onclick: function () { duplicateStep(step); } }, icon('control_point_duplicate'))));
       if (loose) box.appendChild(h('span', { class: 'loose-note', text: 'Not connected yet. Drag a wire onto it.' }));
       var all = ports(step);
       all.forEach(function (port, i) {
@@ -590,7 +594,7 @@
   // One set of pointer handlers for the three things you can drag: the canvas, a step, a wire.
   var drag = null, justDragged = false;
   canvas.addEventListener('pointerdown', function (event) {
-    if (event.button !== 0 || event.target.closest('.zoom, .wire-tools, .plus, .start, .dup')) return;
+    if (event.button !== 0 || event.target.closest('.zoom, .wire-tools, .plus, .start, .step-tools')) return;
     var port = event.target.closest('.out .port'), box = event.target.closest('.gnode');
     justDragged = false;
     if (port && box) {
@@ -1125,7 +1129,8 @@
           h('span', { text: (isTrigger ? 'Trigger · ' : '') + def.kind }),
           h('h2', { text: def.title })),
         isTrigger ? h('button', { type: 'button', class: 'btn', onclick: function () { openPicker('trigger'); } }, icon('swap_horiz'), 'Change trigger') : null,
-        isTrigger ? null : h('button', { type: 'button', class: 'btn', onclick: function () { duplicateStep(step); } }, icon('content_copy'), 'Duplicate'),
+        h('button', { type: 'button', class: 'btn', title: 'Copy (' + MOD + '+C)', 'aria-label': 'Copy this step', onclick: function () { copyStep(step); } }, icon('content_copy')),
+        isTrigger ? null : h('button', { type: 'button', class: 'btn', onclick: function () { duplicateStep(step); } }, icon('control_point_duplicate'), 'Duplicate'),
         h('button', { type: 'button', class: 'btn danger', onclick: function () { removeStep(step); } }, icon('delete'), 'Remove step'),
         def.missing ? null : testOne,
         h('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: closeEditor }, icon('close'))),
@@ -1517,16 +1522,70 @@
 
   // A copy of a step with all its settings, beside it and not wired yet: drag a wire onto it.
   function duplicateStep(step) {
+    placeCopy(step, step.x + W + 40, step.y, wf.steps.indexOf(step) + 1);
+    toast('Step duplicated. Drag a wire onto the copy to connect it.');
+  }
+
+  // Copy and paste: a step goes onto the clipboard as text, so it can be pasted here or into
+  // another workflow (in another tab too). Hover a step and press Ctrl+C, or use its Copy button;
+  // Ctrl+V on the canvas puts it where the mouse is.
+  var CLIP = 'switchboard/steps', hovered = null, pointer = null;
+  function clipText(step) { return JSON.stringify({ kind: CLIP, steps: [step] }); }
+  function copied(step) {
+    toast('Step copied. Press ' + MOD + '+V on the canvas to paste it, here or in another workflow.');
+  }
+  function copyStep(step) {
+    var text = clipText(step);
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { copied(step); }, function () {
+      // Without the clipboard API, the copy event still lets us put it there.
+      var once = function (event) { event.clipboardData.setData('text/plain', text); event.preventDefault(); };
+      document.addEventListener('copy', once, { once: true });
+      if (document.execCommand('copy')) copied(step); else toast('Couldn’t copy. Hover the step and press ' + MOD + '+C.', true);
+    });
+  }
+  function typing() {
+    var el = document.activeElement;
+    return el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  }
+  canvas.addEventListener('pointermove', function (event) {
+    var box = event.target.closest && event.target.closest('.gnode');
+    hovered = box ? box.getAttribute('data-uid') : null;
+    pointer = toFlow(event.clientX, event.clientY);
+  });
+  canvas.addEventListener('pointerleave', function () { hovered = null; pointer = null; });
+  document.addEventListener('copy', function (event) {
+    if (typing() || String(window.getSelection() || '')) return;      // copying text works as usual
+    var step = stepByUid(editing || hovered);
+    if (!step) return;
+    event.clipboardData.setData('text/plain', clipText(step)); event.preventDefault();
+    copied(step);
+  });
+  document.addEventListener('paste', function (event) {
+    if (typing() || editing || picker) return;
+    var got;
+    try { got = JSON.parse((event.clipboardData || window.clipboardData).getData('text')); } catch (e) { return; }
+    if (!got || got.kind !== CLIP || !Array.isArray(got.steps) || !got.steps[0] || !got.steps[0].node) return;
+    event.preventDefault();
+    var step = got.steps[0], isTrigger = !!defOf(step).trigger;
+    if (isTrigger && hasTrigger()) { toast('This workflow already has a trigger. Remove it first to paste this one.', true); return; }
+    var at = pointer || toFlow(canvas.getBoundingClientRect().left + canvas.clientWidth / 2, canvas.getBoundingClientRect().top + canvas.clientHeight / 3);
+    placeCopy(step, Math.round(at.x - W / 2), Math.round(at.y - 40), isTrigger ? 0 : wf.steps.length);
+    toast(defOf(step).missing ? 'Pasted, but this step isn’t available in this Switchboard.' : 'Step pasted. Drag a wire onto it to connect it.', defOf(step).missing);
+  });
+
+  // Puts a copy of `step` (new uid, no wires) on the canvas near x, y, in a free spot.
+  function placeCopy(step, x, y, index) {
     var copy = JSON.parse(JSON.stringify(step));
     copy.uid = uid(); copy.next = {};
-    copy.x = step.x + W + 40; copy.y = step.y;
+    copy.x = x; copy.y = y;
     var taken = function () {
       return wf.steps.some(function (s) { return Math.abs(s.x - copy.x) < W && Math.abs(s.y - copy.y) < heightOf(s); });
     };
     for (var tries = 0; tries < 20 && taken(); tries++) copy.y += 60;
-    wf.steps.splice(wf.steps.indexOf(step) + 1, 0, copy);
+    wf.steps.splice(index, 0, copy);
+    if (index === 0 && wf.steps[1]) copy.next = { main: wf.steps[1].uid };     // a pasted trigger leads into what's there
     editing = null; veil.hidden = true; veil.textContent = '';
-    touch(); renderFlow(); toast('Step duplicated. Drag a wire onto the copy to connect it.');
+    touch(); renderFlow();
     // If the copy landed off screen, pan just enough to show it.
     var left = view.x + copy.x * view.zoom, right = left + W * view.zoom, top = view.y + copy.y * view.zoom;
     if (right > canvas.clientWidth - 24) view.x -= right - canvas.clientWidth + 24;

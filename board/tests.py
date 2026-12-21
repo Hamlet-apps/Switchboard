@@ -986,6 +986,20 @@ class HookTests(Base):
         self.client.post(url, json.dumps({'module': '5'}), content_type='application/json')
         self.assertEqual(workflow.runs.first().status, Run.STOPPED)
 
+    def test_a_duplicated_step_saves_beside_the_original(self):
+        switch = {'uid': 's', 'node': 'switch', 'params': {'on': '{{t.body.module}}'}, 'x': 0, 'y': 200,
+                  'cases': [{'id': 'c1', 'op': 'in', 'value': '4, 6', 'value2': '', 'label': ''}], 'next': {}}
+        copy = dict(json.loads(json.dumps(switch)), uid='s2', x=400)    # what the builder's Duplicate makes
+        workflow = Workflow.objects.create(name='Copies', steps=[])
+        steps = [{'uid': 't', 'node': 'webhook', 'params': {}, 'next': {'main': 's'}, 'x': 0, 'y': 0}, switch, copy]
+        response = self.client.post(reverse('workflow_save', args=[workflow.pk]),
+                                    json.dumps({'name': 'Copies', 'steps': steps}), content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        workflow.refresh_from_db()
+        self.assertEqual([s['uid'] for s in workflow.steps], ['t', 's', 's2'])
+        self.assertEqual(workflow.steps[2]['cases'][0]['value'], '4, 6')
+        self.assertEqual(workflow.steps[2]['next'], {})
+
     def test_webhook_trigger(self):
         workflow = Workflow.objects.create(name='Intake', enabled=True, steps=[
             {'uid': 't', 'node': 'webhook', 'params': {}},

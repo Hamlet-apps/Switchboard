@@ -484,6 +484,8 @@
       var loose = !isTrigger && !wired[step.uid];
       var box = h('div', { class: 'gnode' + (loose ? ' loose' : ''), 'data-uid': step.uid, style: 'left: ' + step.x + 'px; top: ' + step.y + 'px' }, node);
       if (!isTrigger) box.appendChild(h('span', { class: 'port in', 'aria-hidden': 'true' }));
+      if (!isTrigger) box.appendChild(h('button', { type: 'button', class: 'dup', title: 'Duplicate', 'aria-label': 'Duplicate ' + def.title,
+        onclick: function () { duplicateStep(step); } }, icon('content_copy')));
       if (loose) box.appendChild(h('span', { class: 'loose-note', text: 'Not connected yet. Drag a wire onto it.' }));
       var all = ports(step);
       all.forEach(function (port, i) {
@@ -588,7 +590,7 @@
   // One set of pointer handlers for the three things you can drag: the canvas, a step, a wire.
   var drag = null, justDragged = false;
   canvas.addEventListener('pointerdown', function (event) {
-    if (event.button !== 0 || event.target.closest('.zoom, .wire-tools, .plus, .start')) return;
+    if (event.button !== 0 || event.target.closest('.zoom, .wire-tools, .plus, .start, .dup')) return;
     var port = event.target.closest('.out .port'), box = event.target.closest('.gnode');
     justDragged = false;
     if (port && box) {
@@ -1123,6 +1125,7 @@
           h('span', { text: (isTrigger ? 'Trigger · ' : '') + def.kind }),
           h('h2', { text: def.title })),
         isTrigger ? h('button', { type: 'button', class: 'btn', onclick: function () { openPicker('trigger'); } }, icon('swap_horiz'), 'Change trigger') : null,
+        isTrigger ? null : h('button', { type: 'button', class: 'btn', onclick: function () { duplicateStep(step); } }, icon('content_copy'), 'Duplicate'),
         h('button', { type: 'button', class: 'btn danger', onclick: function () { removeStep(step); } }, icon('delete'), 'Remove step'),
         def.missing ? null : testOne,
         h('button', { type: 'button', class: 'x', 'aria-label': 'Close', onclick: closeEditor }, icon('close'))),
@@ -1510,6 +1513,28 @@
       if (editing === step.uid) renderEditor();
       renderFlow();
     });
+  }
+
+  // A copy of a step with all its settings, beside it and not wired yet: drag a wire onto it.
+  function duplicateStep(step) {
+    var copy = JSON.parse(JSON.stringify(step));
+    copy.uid = uid(); copy.next = {};
+    copy.x = step.x + W + 40; copy.y = step.y;
+    var taken = function () {
+      return wf.steps.some(function (s) { return Math.abs(s.x - copy.x) < W && Math.abs(s.y - copy.y) < heightOf(s); });
+    };
+    for (var tries = 0; tries < 20 && taken(); tries++) copy.y += 60;
+    wf.steps.splice(wf.steps.indexOf(step) + 1, 0, copy);
+    editing = null; veil.hidden = true; veil.textContent = '';
+    touch(); renderFlow(); toast('Step duplicated. Drag a wire onto the copy to connect it.');
+    // If the copy landed off screen, pan just enough to show it.
+    var left = view.x + copy.x * view.zoom, right = left + W * view.zoom, top = view.y + copy.y * view.zoom;
+    if (right > canvas.clientWidth - 24) view.x -= right - canvas.clientWidth + 24;
+    else if (left < 24) view.x += 24 - left;
+    if (top > canvas.clientHeight - 120) view.y -= top - canvas.clientHeight + 120;
+    applyView();
+    var el = flow.querySelector('[data-uid="' + copy.uid + '"] .node');
+    if (el) el.focus({ preventScroll: true });
   }
 
   function removeStep(step) {

@@ -2,6 +2,16 @@
 
 Release Please adds each new release at the top of this file, from the `feat:` and `fix:` commits since the last one.
 
+## [0.5.0](https://github.com/Hamlet-apps/Switchboard/compare/v0.4.0...v0.5.0) (2026-12-21)
+
+
+### Features
+
+* **builder:** copy and paste steps, within a workflow or into another one ([c775175](https://github.com/Hamlet-apps/Switchboard/commit/c775175635ddba322c77ce8bb9329c62bcd2ca7b))
+* **builder:** duplicate a step from its button on the canvas or in its editor ([44dca8f](https://github.com/Hamlet-apps/Switchboard/commit/44dca8f23238ed66ca0f93edf02ef8e285bd1462))
+* **builder:** Filter, If and Switch can check whether a value is one of several ([6296573](https://github.com/Hamlet-apps/Switchboard/commit/62965735c7379dc4f37aeebd6f064aacded084b8))
+* **builder:** what's inside {{ }} is coloured green when it works and red when it doesn't ([c1c01d5](https://github.com/Hamlet-apps/Switchboard/commit/c1c01d5b9c466872642fa6c035cf3d6e46bf0ff3))
+
 ## [0.4.0](https://github.com/Hamlet-apps/Switchboard/compare/v0.3.1...v0.4.0) (2026-12-18)
 
 

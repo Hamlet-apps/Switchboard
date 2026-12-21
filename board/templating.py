@@ -23,6 +23,8 @@ EXPR = re.compile(r'\{\{([^{}]+?)\}\}')
 OPS = [
     ('eq', 'is'),
     ('ne', 'is not'),
+    ('in', 'is one of'),
+    ('not_in', 'is not one of'),
     ('gt', 'is more than'),
     ('gte', 'is at least'),
     ('lt', 'is less than'),
@@ -34,7 +36,7 @@ OPS = [
     ('not_empty', 'is not empty'),
 ]
 UNARY = {'true', 'false', 'empty', 'not_empty'}
-MAP_OPS = [('eq', 'is'), ('gte', 'is at least'), ('lte', 'is at most'), ('between', 'is between')]
+MAP_OPS = [('eq', 'is'), ('in', 'is one of'), ('gte', 'is at least'), ('lte', 'is at most'), ('between', 'is between')]
 
 
 class Missing(Exception):
@@ -172,6 +174,15 @@ def is_empty(value):
     return value is None or value == '' or value == [] or value == {}
 
 
+def one_of(value):
+    """The values "is one of" checks against: a list as it is, text split at commas or new lines."""
+    if isinstance(value, list):
+        return value
+    if is_empty(value):
+        return []
+    return [part.strip() for part in re.split(r'[,\n]', text(value)) if part.strip()]
+
+
 def compare(left, op, right=None):
     """The check behind "Only continue if…" and the lookup-table rules."""
     if op == 'true':
@@ -182,6 +193,10 @@ def compare(left, op, right=None):
         return is_empty(left)
     if op == 'not_empty':
         return not is_empty(left)
+    if op in ('in', 'not_in'):
+        found = any(compare(item, 'eq', choice) for item in (left if isinstance(left, list) else [left])
+                    for choice in one_of(right))
+        return found if op == 'in' else not found
     ln, rn = number(left), number(right)
     if op in ('gt', 'gte', 'lt', 'lte'):
         if ln is None or rn is None:

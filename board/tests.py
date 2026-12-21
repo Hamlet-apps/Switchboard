@@ -169,6 +169,16 @@ class TemplatingTests(TestCase):
         self.assertFalse(templating.compare('abc', 'gt', 2))
         self.assertTrue(templating.compare('false', 'false'))
 
+    def test_is_one_of(self):
+        self.assertTrue(templating.compare('5', 'in', '4, 5,6'))
+        self.assertTrue(templating.compare(5, 'in', '4\n5'))
+        self.assertFalse(templating.compare('5', 'in', '4, 6'))
+        self.assertTrue(templating.compare('5', 'not_in', '4, 6'))
+        self.assertTrue(templating.compare('Cook', 'in', ['server', ' cook ']))
+        self.assertTrue(templating.compare(['Cook', 'Driver'], 'in', 'driver, host'))
+        self.assertFalse(templating.compare('5', 'in', ''))
+        self.assertTrue(templating.compare('5', 'not_in', ''))
+
     def test_coerce(self):
         self.assertEqual(templating.coerce('$10', 'money'), 10.0)
         self.assertEqual(templating.coerce('4', 'int'), 4)
@@ -963,6 +973,18 @@ class HookTests(Base):
         self.assertTrue(workflow.enabled)
         self.assertEqual(workflow.runs.get().status, Run.STOPPED)
         self.assertEqual(engine.missed_events(workflow).count(), 0)
+
+    def test_filter_is_one_of(self):
+        workflow = Workflow.objects.create(name='Some modules', enabled=True, steps=[
+            {'uid': 't', 'node': 'webhook', 'params': {}},
+            {'uid': 'c', 'node': 'condition', 'params': {'left': '{{t.body.module}}', 'op': 'in', 'right': '4, 6'}},
+        ])
+        self.client.logout()
+        url = reverse('workflow_hook', args=[workflow.hook_token])
+        self.client.post(url, json.dumps({'module': 6}), content_type='application/json')
+        self.assertEqual(workflow.runs.first().status, Run.SUCCEEDED)
+        self.client.post(url, json.dumps({'module': '5'}), content_type='application/json')
+        self.assertEqual(workflow.runs.first().status, Run.STOPPED)
 
     def test_webhook_trigger(self):
         workflow = Workflow.objects.create(name='Intake', enabled=True, steps=[

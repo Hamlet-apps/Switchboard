@@ -30,6 +30,11 @@ DATE = {'key': 'date', 'label': 'Date', 'type': 'any',
         'help': "Leave it empty to use the moment the step runs. Dates without a time zone are in your organization's."}
 
 
+# Under "This" when the comparison is "is one of": the values go in one field, with commas.
+ONE_OF_HINT = {'key': 'op', 'values': ['in', 'not_in'], 'placeholder': '4, 6',
+               'help': 'Put commas between the values, like 4, 6. A list field from an earlier step works too.'}
+
+
 BUILTIN = {
     'manual': {
         'trigger': True, 'icon': 'play_circle', 'kind': 'Basic trigger', 'title': 'Run it manually',
@@ -71,7 +76,7 @@ BUILTIN = {
             {'key': 'left', 'label': 'Check this field', 'type': 'string', 'required': True},
             {'key': 'op', 'label': 'It', 'type': 'choice', 'default': 'true', 'plain': True, 'choices': _choices(OPS)},
             {'key': 'right', 'label': 'This', 'type': 'string',
-             'show_if': {'op': [op for op, _ in OPS if op not in UNARY]}},
+             'show_if': {'op': [op for op, _ in OPS if op not in UNARY]}, 'hint_if': ONE_OF_HINT},
         ],
         'out': [('passed', True)],
     },
@@ -82,7 +87,7 @@ BUILTIN = {
             {'key': 'left', 'label': 'Check this field', 'type': 'string', 'required': True},
             {'key': 'op', 'label': 'It', 'type': 'choice', 'default': 'true', 'plain': True, 'choices': _choices(OPS)},
             {'key': 'right', 'label': 'This', 'type': 'string',
-             'show_if': {'op': [op for op, _ in OPS if op not in UNARY]}},
+             'show_if': {'op': [op for op, _ in OPS if op not in UNARY]}, 'hint_if': ONE_OF_HINT},
         ],
         'out': [('result', True), ('branch', 'true')],
     },

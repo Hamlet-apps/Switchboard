@@ -1164,7 +1164,7 @@
     cases.forEach(function (branch, i) {
       var op = h('select', { 'aria-label': 'Comparison', onchange: function () { branch.op = op.value; rerender(); } },
         data.mapOps.map(function (o) { return h('option', { value: o.value, text: o.label, selected: o.value === branch.op }); }));
-      var first = h('input', { type: 'text', value: branch.value || '', 'aria-label': 'Value', placeholder: 'value',
+      var first = h('input', { type: 'text', value: branch.value || '', 'aria-label': 'Value', placeholder: branch.op === 'in' ? '4, 6' : 'value',
         oninput: function () { branch.value = first.value; touch(); }, onchange: function () { renderFlow(); } });
       var second = branch.op === 'between' ? h('input', { type: 'text', value: branch.value2 || '', 'aria-label': 'Upper value',
         oninput: function () { branch.value2 = second.value; touch(); }, onchange: function () { renderFlow(); } }) : null;
@@ -1241,7 +1241,16 @@
     return box;
   }
 
+  // A param's placeholder and help can change with another setting (`hint_if`), like
+  // "is one of" asking for values with commas between them.
+  function hinted(step, def, param) {
+    var hint = param.hint_if, other = hint && def.params.filter(function (p) { return p.key === hint.key; })[0];
+    if (!other || hint.values.indexOf(paramValue(step, other)) < 0) return param;
+    return Object.assign({}, param, { placeholder: hint.placeholder || param.placeholder, help: hint.help || param.help });
+  }
+
   function paramControl(step, def, param, index) {
+    param = hinted(step, def, param);
     var value = paramValue(step, param);
     var wrap = h('div', { class: 'param' });
     var auto = fromTrigger(step, param);
